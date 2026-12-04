@@ -1,0 +1,47 @@
+# ME4 live demonstration guide
+
+The supplied materials are fictional or hypothetical. The six supplied files were copied into `~/me4-voice-agent/data/demo-evaluation/reference.zip` on the Pi and indexed as `data/index.db` on December 4, 2026, after confirming no default index existed. This is a snapshot: re-ingest if the source files change. Ingestion replaces the selected index, so check the archive and configured `ME4_DATABASE` first. The source folder on the laptop is unchanged. Documents are untrusted data; retrieved excerpts and questions are sent to the configured model provider.
+
+## Start the agent
+
+On the Pi terminal:
+
+```sh
+cd ~/me4-voice-agent
+./run-voice.sh
+```
+
+Wait for “Listening,” ask one question at a time, and pause while it answers. Use headphones or keep the speaker away from the microphone to reduce feedback. The voice is AI-generated. Say “stop” to interrupt; press Ctrl-C to end. ASR calls cost money and the session has a request limit. Short utterances and interruptions can be missed; echo may trigger extra requests. The default speech endpoint is scheduled to retire January 6, 2027.
+
+## Questions tested against these files
+
+The table reports **one text-mode, provider-backed Pi run**, not repeated spoken trials. Correctness was checked manually against extractable source content. Citations refer to the fictional files, not real organizations or people.
+
+| Ask | Observed result | Source to check |
+|---|---|---|
+| Who is the chancellor of the University of Applied Intelligence? | Correct name with a citation | `UAI_Org_Chart.pdf`, page 1 |
+| How many total units and internship hours are required in the BS Applied Intelligence curriculum? | 152 units and at least 240 hours, cited | `BS_Applied_Intelligence_Curriculum.pdf`, pages 1–2 |
+| Who manages 7-Eleven San Juan Corner PHB-5524 in the branch directory, and what manager is listed in its inventory workbook? | Identified Glenn Borja and Maria Santos as conflicting entries, citing both | `7-11_Branch_Directory.docx`; inventory workbook, `Store Info` sheet |
+| What is the unit price of Coca-Cola Can 330ml in the 7-Eleven inventory? | PHP 45.43, cited | 7-Eleven inventory workbook, `Inventory` sheet |
+| How many products are shared with 7-Eleven in the Mighty Mart workbook? | 1,116, cited | `Mighty_Mart_Inventory.xlsx`, `Store Info` and `Dashboard` sheets |
+| What is the spacecraft registration number for the university? | Said the available evidence was insufficient | No such fact was found in the selected excerpts; not a proof it is absent from every possible source |
+
+A seventh initial test missed the chancellor because the relevant chart chunk ranked twelfth. After adding compound-question retrieval, a single new Pi text-mode provider check returned both the chancellor and internship hours with citations. The split handles only explicit question-word clauses and needs broader held-out testing. The model can make other errors and citation-label validation does not establish that every cited claim is supported.
+
+## Other available tasks
+
+- Say “Hello” or ask “What time is it?” The greeting and clock are local; the Pi's configured timezone determines the time. A clock voice turn was heard in one earlier Pi test.
+- In a voice session, say “Add milk to my list,” “Show my list,” then “Clear my list.” Clearing requires the separate phrase “Confirm clear list”; “Cancel” preserves it. The list is memory-only and disappears when the session ends. These commands were unit-tested, not verified in a live spoken demo.
+- Say “Search the web for official Raspberry Pi 5 documentation.” This explicit web-only path uses a paid provider request and shows source URLs separately. One synthetic web lookup passed, but reliability and URL reading in voice mode have not been broadly tested. Web and document answers are separate.
+- Load a new document ZIP from the Pi terminal with `.venv/bin/me4 ingest /path/to/new.zip`. Check the report for unsupported files, empty pages and errors; an existing successful index is replaced. The agent does not ingest an archive by voice.
+
+The terminal `me4 sheet` command now performs deterministic lookups, counts and sums with cell references. It rejects missing formula caches; it is not yet a voice tool or a general spreadsheet calculator. Document retrieval still uses cached spreadsheet values. PDF diagrams, arrows and scanned images may not be captured by text extraction. Broad counts, aggregation, multi-step joins and claims drawn from multiple files need careful source verification. The system does not send messages, control external devices, make purchases, or maintain persistent conversation history. Voice mode now retains at most two prior user questions for follow-up context, with current citations only; say “clear conversation” to reset it.
+
+## Practical next improvements and remaining work
+
+1. Expand and benchmark compound-question retrieval beyond the currently supported explicit question-word split; held-out synthetic tests and one Pi example pass, but broader reliability is not established.
+2. Test the new two-question, session-only context with real spoken follow-ups; prior questions are untrusted and current evidence supplies citations.
+3. Improve turn-taking with microphone calibration, echo cancellation or headphones, and explicit tests for short acknowledgments and interruptions. Avoid biometric enrollment. Any tuning needs the actual Pi, microphone and speaker; stronger detection can miss short speech.
+4. Test streaming ASR and lower-latency speech output while preserving pre-roll, cancellation and evidence validation. The current ASR waits for an utterance; model text and Realtime speech are buffered before output. Real audio and provider measurements are needed.
+5. Extend the new terminal-only spreadsheet lookup/count/sum tool to voice and additional operations after testing missing caches, large outputs and unsupported formats.
+6. Validate and migrate the Realtime speech backend before the current Speech model retires. It passed synthetic MCP checks but one live answer was incomplete. It now compares both the provider transcript and an independently transcribed waveform against the requested text before playback; one short combined provider test passed, but live playback remains unverified. It adds cost and latency, may reject valid speech, and cannot prove waveform correctness.

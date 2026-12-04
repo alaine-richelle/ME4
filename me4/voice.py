@@ -1,0 +1,353 @@
+"""Continuous microphone capture, VAD, and cancellable answer playback."""
+import asyncio
+import base64
+from collections import deque
+from contextlib import AsyncExitStack
+import io
+import json
+import logging
+import os
+import re
+from pathlib import Path
+import sys
+import time
+import uuid
+import wave
+
+from .agent import answer_question, ConversationContext
+from .tasks import SessionList
+
+log = logging.getLogger(__name__)
+RATE = 16000
+FRAME_MS = 30
+FRAME = RATE * FRAME_MS // 1000
+SESSION_ID = uuid.uuid4().hex
+
+
+def onset_frames():
+    """Choose how many consecutive voiced frames start a turn."""
+    try:
+        count = int(os.getenv('ME4_VAD_ONSET_FRAMES', '8'))
+    except ValueError as exc:
+        raise ValueError('ME4_VAD_ONSET_FRAMES must be an integer from 3 to 15') from exc
+    if not 3 <= count <= 15:
+        raise ValueError('ME4_VAD_ONSET_FRAMES must be an integer from 3 to 15')
+    return count
+
+
+def is_stop_command(text):
+    return bool(re.fullmatch(r'\s*(?:stop|cancel|quiet)[\s.!?]*', text, re.I))
+
+
+class RequestBudget:
+    """Limit billable transcription calls, including calls later cancelled."""
+    def __init__(self, maximum):
+        if maximum < 0:
+            raise ValueError('ME4_MAX_ASR_REQUESTS must be zero or a positive integer')
+        self.maximum = maximum
+        self.used = 0
+
+    def reserve(self):
+        if self.maximum and self.used >= self.maximum:
+            return False
+        self.used += 1
+        return True
+
+    @property
+    def exhausted(self):
+        return self.maximum > 0 and self.used >= self.maximum
+
+
+class EmptyTranscriptGuard:
+    """Stop after repeated empty transcriptions; real noise may transcribe as text."""
+    def __init__(self, maximum):
+        if maximum < 0:
+            raise ValueError('ME4_MAX_EMPTY_TRANSCRIPTS must be zero or a positive integer')
+        self.maximum = maximum
+        self.count = 0
+
+    def record(self, text):
+        self.count = 0 if text.strip() else self.count + 1
+        return self.maximum > 0 and self.count >= self.maximum
+
+
+class TranscriptionRateGuard:
+    """Stop a burst before sending another paid transcription request."""
+    def __init__(self, maximum, window=30):
+        if maximum < 0:
+            raise ValueError('ME4_MAX_ASR_PER_30_SECONDS must be zero or a positive integer')
+        self.maximum = maximum
+        self.window = window
+        self.starts = deque()
+
+    def reserve(self, now):
+        while self.starts and now - self.starts[0] >= self.window:
+            self.starts.popleft()
+        if self.maximum and len(self.starts) >= self.maximum:
+            return False
+        self.starts.append(now)
+        return True
+
+
+def minimum_voiced_frames(required_onset):
+    try:
+        value = int(os.getenv('ME4_MIN_VOICED_FRAMES', '12'))
+    except ValueError as exc:
+        raise ValueError('ME4_MIN_VOICED_FRAMES must be an integer from 3 to 100') from exc
+    if not 3 <= value <= 100:
+        raise ValueError('ME4_MIN_VOICED_FRAMES must be an integer from 3 to 100')
+    return max(value, required_onset)
+
+
+def wav_bytes(pcm):
+    stream = io.BytesIO()
+    with wave.open(stream, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(pcm)
+    return stream.getvalue()
+
+
+def event(name, **fields):
+    path = os.getenv('ME4_BENCHMARK_FILE')
+    if path:
+        with open(path, 'a', encoding='utf-8') as out:
+            out.write(json.dumps({'session': SESSION_ID, 'event': name, 'monotonic_ns': time.monotonic_ns(), **fields}) + '\n')
+
+
+def device(name):
+    value = os.getenv(name, '').strip()
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        # sounddevice resolves a unique case-insensitive device name substring.
+        return value
+
+
+def speech_parts(text):
+    """Split a validated answer into bounded speech requests."""
+    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
+    parts = []
+    for sentence in sentences:
+        while len(sentence) > 4000:
+            cut = sentence.rfind(' ', 0, 4000)
+            cut = cut if cut > 0 else 4000
+            parts.append(sentence[:cut])
+            sentence = sentence[cut:].lstrip()
+        if sentence:
+            parts.append(sentence)
+    return parts
+
+
+async def write_audio(stream, audio):
+    """Abort on cancellation, and wait for any in-flight write before closing."""
+    for offset in range(0, len(audio), 960):
+        write = asyncio.create_task(asyncio.to_thread(stream.write, audio[offset:offset+960]))
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            # PortAudio abort wakes a blocked write.  The caller owns close(),
+            # which must not race the still-running worker thread.
+            try:
+                stream.abort()
+            finally:
+                try:
+                    await write
+                except Exception:
+                    pass  # An aborted write may report a device error.
+            raise
+
+
+async def play_segments(parts, synthesize, play):
+    """Prepare the next validated segment during the current segment's playback."""
+    iterator = iter(parts)
+    first = next(iterator, None)
+    if first is None:
+        return
+    pending = asyncio.create_task(synthesize(first))
+    try:
+        for next_part in iterator:
+            audio = await pending
+            pending = asyncio.create_task(synthesize(next_part))
+            await play(audio)
+        audio = await pending
+        pending = None
+        await play(audio)
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+async def run(database):
+    import sounddevice as sd
+    import webrtcvad
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    if not os.getenv('OPENAI_API_KEY'):
+        raise ValueError('Set OPENAI_API_KEY before starting voice mode')
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue(maxsize=100)
+    vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
+    required_onset = onset_frames()
+    minimum_voiced = minimum_voiced_frames(required_onset)
+    try:
+        request_budget = RequestBudget(int(os.getenv('ME4_MAX_ASR_REQUESTS', '20')))
+        empty_guard = EmptyTranscriptGuard(int(os.getenv('ME4_MAX_EMPTY_TRANSCRIPTS', '3')))
+        rate_guard = TranscriptionRateGuard(int(os.getenv('ME4_MAX_ASR_PER_30_SECONDS', '4')))
+    except ValueError as exc:
+        raise ValueError('ASR and empty-transcript limits must be zero or positive integers') from exc
+    stop_session = asyncio.Event()
+    playback = None
+    playback_active = False
+    turn = None
+    sequence = 0
+    session_list = SessionList()
+    conversation = ConversationContext()
+    if not Path(database).exists():
+        print('No document index found. Greetings and local tools work; use me4 ingest ZIP to load documents.', flush=True)
+
+    def callback(indata, frames, timing, status):
+        if status:
+            log.warning('Audio input status: %s', status)
+        data = bytes(indata)
+        def put():
+            if queue.full():
+                queue.get_nowait()
+                log.warning('Audio input queue overflow; dropped a frame')
+            queue.put_nowait(data)
+        loop.call_soon_threadsafe(put)
+
+    async with AsyncExitStack() as stack:
+        sessions = []
+        for kind in ('asr', 'tts'):
+            params = StdioServerParameters(command=sys.executable, args=['-m', 'me4.speech_server', kind], env=dict(os.environ))
+            reader, writer = await stack.enter_async_context(stdio_client(params))
+            session = await stack.enter_async_context(ClientSession(reader, writer))
+            await session.initialize()
+            sessions.append(session)
+        asr, tts = sessions
+
+        async def process(pcm, turn_id):
+            nonlocal playback, playback_active
+            try:
+                if not rate_guard.reserve(time.monotonic()):
+                    print('Too many transcription requests in 30 seconds; stopping. Check microphone noise and audio devices.', flush=True)
+                    stop_session.set()
+                    return
+                if not request_budget.reserve():
+                    stop_session.set()
+                    return
+                event('asr_start', turn=turn_id)
+                result = await asr.call_tool('transcribe', {'wav_base64': base64.b64encode(wav_bytes(pcm)).decode()})
+                if result.isError: raise RuntimeError('ASR MCP service failed')
+                question = result.content[0].text.strip()
+                event('asr_end', turn=turn_id)
+                if empty_guard.record(question):
+                    print('Repeated empty transcriptions; stopping. Check microphone noise and audio devices.', flush=True)
+                    stop_session.set()
+                    return
+                if not question: return
+                print('You:', question, flush=True)
+                if is_stop_command(question):
+                    print('Stopped.', flush=True)
+                    return
+                event('model_start', turn=turn_id)
+                if re.fullmatch(r'\s*(?:clear|reset) conversation[\s.!?]*', question, re.I):
+                    conversation.clear()
+                    task_answer = 'Conversation context cleared.'
+                else:
+                    task_answer = session_list.handle(question)
+                if task_answer is None:
+                    answer, citations = await answer_question(question, database, history=conversation.history())
+                    conversation.add(question)
+                else:
+                    answer, citations = task_answer, []
+                event('model_end', turn=turn_id)
+                print('Agent:', answer, *citations, sep='\n', flush=True)
+                event('tts_start', turn=turn_id)
+                spoken = answer
+                for citation in citations:
+                    label, source = citation.split(' ', 1)
+                    spoken = spoken.replace(label, f' (source: {source})')
+                playback = sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
+                playback.start()
+                started = False
+                async def synthesize(part):
+                    result = await tts.call_tool('synthesize', {'text': part})
+                    if result.isError: raise RuntimeError('TTS MCP service failed')
+                    return base64.b64decode(result.content[0].text, validate=True)
+
+                async def play(audio):
+                    nonlocal started, playback_active
+                    if not started:
+                        event('tts_end', turn=turn_id)
+                        event('playback_start', turn=turn_id)
+                        started = True
+                        playback_active = True
+                    # Short writes leave the event loop available for capture.
+                    await write_audio(playback, audio)
+                await play_segments(speech_parts(spoken), synthesize, play)
+                playback.stop(); playback.close(); playback = None
+                playback_active = False
+                event('playback_end', turn=turn_id)
+            except asyncio.CancelledError:
+                if playback is not None:
+                    playback.abort(); playback.close(); playback = None
+                playback_active = False
+                event('cancelled', turn=turn_id)
+                raise
+            except Exception as exc:
+                log.error('Turn failed (%s); check device, connectivity and provider configuration', type(exc).__name__)
+                if playback is not None:
+                    playback.abort(); playback.close(); playback = None
+                playback_active = False
+                print('The request failed. Check configuration, connectivity and logs.', flush=True)
+            finally:
+                if request_budget.exhausted and not stop_session.is_set():
+                    print('Transcription request limit reached; stopping. Restart the session to continue.', flush=True)
+                    stop_session.set()
+
+        try:
+            with sd.RawInputStream(samplerate=RATE, blocksize=FRAME, channels=1, dtype='int16', device=device('ME4_INPUT_DEVICE'), callback=callback):
+                print('Listening. Press Ctrl-C to stop. Use headphones to reduce echo.', flush=True)
+                active, silence, frames, voiced = False, 0, [], 0
+                preroll = deque(maxlen=max(10, required_onset + 2))
+                onset = 0
+                while not stop_session.is_set():
+                    try:
+                        frame = await asyncio.wait_for(queue.get(), timeout=0.25)
+                    except TimeoutError:
+                        continue
+                    if stop_session.is_set():
+                        break
+                    speech = vad.is_speech(frame, RATE)
+                    if not active:
+                        preroll.append(frame)
+                        onset = onset + 1 if speech else 0
+                    if not active and onset >= required_onset:
+                        active = True; silence = 0; frames = list(preroll)[:-1]; voiced = onset - 1
+                        preroll.clear(); onset = 0
+                        event('speech_start')
+                        if turn and not turn.done():
+                            during_playback = playback_active
+                            turn.cancel()
+                            try: await turn
+                            except asyncio.CancelledError: pass
+                            event('interruption_stopped', during_playback=during_playback)
+                    if active:
+                        frames.append(frame)
+                        voiced += bool(speech)
+                        silence = 0 if speech else silence + 1
+                        if silence >= 20 or len(frames) >= 1000:
+                            active = False
+                            if voiced >= minimum_voiced:
+                                sequence += 1
+                                event('speech_end', turn=sequence)
+                                turn = asyncio.create_task(process(b''.join(frames), sequence))
+        finally:
+            if turn and not turn.done():
+                turn.cancel()
+                try: await turn
+                except asyncio.CancelledError: pass

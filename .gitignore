@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+data/
+*.egg-info/
+.pytest_cache/
+
+.venv-*/
+
+# Keep all local secrets and prompt inputs out of the public repository.
+/PROMPT.md
+*.pem
+*.key
+credentials.*

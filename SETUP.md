@@ -1,0 +1,223 @@
+# Setup and evaluation guide
+
+Commands below target a Raspberry Pi 5 with 64-bit Linux, Python 3.11–3.13, a microphone and headphones or speaker, internet access, and an OpenAI API key with access to the configured models. On December 3, 2026 the project was installed and tests ran on the supplied Pi with Ubuntu 26.04.1 aarch64 and a separate Python 3.13 environment. Synthetic provider checks and one audible cited answer with user-confirmed interruption passed on the Pi; reliability and timing remain unverified. API requests incur charges. Audio, question text, selected excerpts, and filenames leave the Pi for OpenAI. The voice is AI-generated; disclose that to listeners.
+
+## 1. Install prerequisites on the Pi
+
+For a fresh installation with a supported Python 3.11–3.13, open a terminal in the copied `me4-voice-agent` directory. The supplied Ubuntu 26.04 Pi uses system Python 3.14: skip this generic block and follow the Pi-specific section below instead. The following installs the virtual-environment tools, compiler and PortAudio (the audio device library); it may prompt for your Pi password:
+
+```sh
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip build-essential portaudio19-dev libportaudio2
+python3 --version
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+```
+
+Expect the last command to finish without an error and `me4 --help` to list commands. If Python is outside 3.11–3.13, install a supported version before creating the environment. If package download fails, check network/DNS and try again. Python dependencies are version ranges, not a lockfile; availability and compatibility must be checked at installation time. Reopen the environment in each new terminal with `. .venv/bin/activate`.
+
+
+### Supplied Pi: Ubuntu 26.04 and Python 3.14
+
+The supplied Pi already has the project installed at `~/me4-voice-agent/.venv` using Python 3.13.18. Its system Python 3.14 is outside this project's declared support. To use the existing installation, connect to the Pi and run:
+
+```sh
+cd ~/me4-voice-agent
+. .venv/bin/activate
+me4 devices
+```
+
+For a **new** installation on a similar Ubuntu system where Python 3.13 is missing, use a separate bootstrap environment and [uv's managed Python](https://docs.astral.sh/uv/guides/install-python/); network access is required. These are the same operations used on the supplied Pi, with a persistent bootstrap directory instead of a temporary one. Do not recreate the existing Pi `.venv` unless intentionally reinstalling it.
+
+```sh
+python3 -m venv ~/.local/share/me4-bootstrap
+~/.local/share/me4-bootstrap/bin/python -m pip install uv
+~/.local/share/me4-bootstrap/bin/uv python install 3.13
+cd ~/me4-voice-agent
+~/.local/share/me4-bootstrap/bin/uv venv --seed --python 3.13 .venv
+~/.local/share/me4-bootstrap/bin/uv pip install --python .venv/bin/python -e .
+. .venv/bin/activate
+me4 devices
+```
+
+The supplied Pi already has PortAudio installed and detected a USB microphone and output on December 3. Device indices can change. Simultaneous microphone capture and silent output opened successfully; this does not verify audible playback or speech recognition.
+
+## 2. Configure credentials and audio
+
+Set the key in this shell without putting it in a tracked file. The read command hides the key as you type; obtain it from your provider account and do not share it. It is inherited by local speech subprocesses.
+
+```sh
+read -rs OPENAI_API_KEY
+export OPENAI_API_KEY
+export ME4_CHAT_MODEL=gpt-4o-mini
+export ME4_ASR_MODEL=gpt-transcribe
+export ME4_TTS_MODEL=gpt-4o-mini-tts
+export ME4_TTS_VOICE=coral
+export ME4_LOG_LEVEL=INFO
+me4 devices
+```
+
+`me4 devices` lists inputs and outputs and their indices. Choose a microphone with input channels and an output with output channels. Leave both unset to use system defaults, or set a unique part of each device name (replace the examples with names from your list):
+
+```sh
+export ME4_INPUT_DEVICE='USB Microphone'
+export ME4_OUTPUT_DEVICE='USB Audio'
+```
+
+Name matches must be unique for the requested input or output; if a name is ambiguous, use more of the name or the current index shown by `me4 devices`. Indices can change after reconnecting. If no device appears, reconnect it, check `arecord -l` and `aplay -l` (install `alsa-utils` if needed), and verify system audio settings. If opening a device fails, choose another device supporting mono 16 kHz input and 24 kHz output. PipeWire/ALSA setup varies; see the [Pi audio guide](https://www.raspberrypi.com/documentation/accessories/audio.html). Headphones reduce false VAD triggers caused by speaker feedback. `ME4_VAD_MODE` accepts 0–3 (default 2; higher is more aggressive). `ME4_DATABASE` changes the default `data/index.db` location. Set optional configuration as environment variables or in your trusted local settings file; do not add credential files to Git.
+
+On the supplied Pi, a private placeholder file was created at `~/.config/me4/credentials.env` (owner read/write only). After replacing the placeholder in a private terminal, load it into the current shell as follows; the file must contain only trusted shell assignments:
+
+```sh
+set -a
+. ~/.config/me4/credentials.env
+set +a
+```
+
+Do not print the file, enter its contents in chat, or copy it into the repository. The key is used only by commands started from that shell.
+
+The two MCP servers start automatically as child processes of `me4 voice` and communicate over standard input/output (stdio), so no network port is opened or selected. Do not launch them separately for normal use. Provider requests use outbound HTTPS. If credentials are missing or access is denied, verify the key and model access; avoid pasting the key into logs or support requests.
+
+## 3. Ingest an evaluation ZIP
+
+```sh
+me4 ingest /path/to/evaluation.zip
+```
+
+Replace the path with the actual archive. The JSON report lists every file and its status. Unsupported formats and extraction failures are reported; empty PDF pages may need OCR. Extraction is in memory, rejects traversal and symbolic links, and applies size limits. Successfully readable files are indexed even if others fail. A new successful ingestion atomically replaces the old index; a failed or empty archive retains it. Check the report carefully before asking questions. DOCX/PPTX/XLSX support covers basic text, slides and cached sheet values; images, complex layouts, formulas without cached values, and scanned pages may not be represented. Do not load hostile archives in a privileged environment; parsing libraries are not a security sandbox.
+
+## 4. Ask questions
+
+```sh
+me4 ask 'What do the documents say about the project deadline and its owner?'
+me4 voice
+```
+
+The first command checks the index and model using text. In voice mode, speak naturally and pause; the program prints the transcript, answer and source labels. Interrupt during playback to test barge-in, then ask a new question. Press Ctrl-C to stop. Test a question the archive cannot answer; the expected behavior is an explicit uncertainty statement. If the service fails, check the printed error, connectivity, key and model access. Unverified provider/audio paths may require fixes on the target device. For a simple real-world task, say “add milk to my list”, then “show my list”. The list is held only in memory for this voice session and disappears when it ends. To erase it, say “clear my list” followed by “confirm clear list”; any different request cancels confirmation. For a separate web lookup, say “search the web for ...” or run `me4 ask "search the web for ..."`. This sends the question to the provider, may cost extra, and displays source URLs. It does not combine web and document evidence. A synthetic Pi provider web-search request returned cited sources; real-world accuracy and availability still need evaluation. The agent does not control external services.
+
+## 5. Benchmark on the target
+
+Record Pi model/RAM, OS, model names, date, network type, microphone/output, audio settings, room noise and whether headphones were used. Start a fresh timing file (it contains timestamps and turn IDs, not transcripts):
+
+```sh
+export ME4_BENCHMARK_FILE="$PWD/data/benchmark.jsonl"
+mkdir -p data
+: > "$ME4_BENCHMARK_FILE"
+me4 voice
+# Speak 10 distinct questions, repeat each 3 times; interrupt 10 responses.
+# Stop with Ctrl-C, then summarize:
+me4 benchmark "$ME4_BENCHMARK_FILE"
+```
+
+The summary shows sample count, mean, median and nearest-rank p95 in milliseconds. A turn enters end-to-playback statistics if playback started, even if it was later cancelled; turns that never started playback are excluded. The overall interruption count includes cancellations during processing. The separate `speech_detection_to_stop_during_playback` metric counts only events flagged after software playback start; it still does not prove sound was audible. New logs have session IDs so turn numbers from separate runs do not collide. Old logs without IDs should be summarized one run per file. Speech end is the VAD decision after 600 ms silence, not the physical end of the utterance. Playback start is before the first buffer is written; interruption completion is after software abort. Use a common external audio recording to measure actual mouth-to-speaker and acoustic stop latency. Repeat consistently, record failures and sample counts, and do not present these software events as physical measurements. ASR and TTS are whole-response calls, so no first-token or first-audio streaming timing is available.
+
+## 6. Local checks
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Tests use small synthetic files and a fake model, not a provider or real audio. See PLAN.md for the checks actually performed and remaining work.
+# ME3-inspired voice settings
+
+The model response is streamed into a buffer by default; the complete response is checked for valid citation labels before speech begins. If the chosen model or provider does not support streaming, export `ME4_MODEL_STREAM=0` before starting the agent. This is a manual fallback: provider errors are reported rather than silently retried with different behavior.
+
+By default the microphone uses eight consecutive 30 ms speech frames to start a turn and keeps at least 300 ms of preceding sound. Set `ME4_VAD_ONSET_FRAMES` to an integer from 3 to 15 to adjust the tradeoff: a higher value may reduce false starts but delay or miss short speech. Use headphones while testing because the prototype has no acoustic echo cancellation. TTS requests the next validated segment while the current segment plays; each segment is still returned whole. ASR receives the completed recording. The Pi and provider processed a live microphone question; after adjusting onset from three to eight frames, the user heard a cited answer and confirmed it stopped when interrupted. Earlier attempts failed; measured interruption timing and repeatability remain unverified.
+
+
+For a repeatable interruption check, try ten deliberate interruptions and ten short acknowledgments with headphones, then repeat at a fixed speaker volume. Record false stops, missed interruptions and whether speech onset was preserved. Acknowledgments currently interrupt rather than resume; no biometric enrollment is used. The streaming, cancellation and echo tradeoffs are simulated only until these trials run on the Pi.
+
+## Optional Realtime speech backend
+
+The current `speech` backend uses an endpoint scheduled for retirement on January 6, 2027. The optional replacement calls `gpt-realtime-2.1-mini` over a WebSocket and requires the `openai[realtime]` dependency. On a newly installed project it is included in the package requirements. To select it in your Pi shell before `me4 voice`, run:
+
+```sh
+export ME4_TTS_BACKEND=realtime
+export ME4_REALTIME_TTS_MODEL=gpt-realtime-2.1-mini
+```
+
+The Pi passed one short synthetic Realtime MCP request with independent ASR verification. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer, so its reliability remains unverified.
+
+## Cost-conscious Pi configuration
+
+The supplied Pi has a non-secret settings file at `~/.config/me4/settings.env`: it selects `gpt-4o-mini` for answers, `gpt-transcribe` for transcription, the currently cheaper `gpt-4o-mini-tts` Speech backend, and a limit of 12 transcription tool calls per voice session. Launch with:
+
+```sh
+cd ~/me4-voice-agent
+./run-voice.sh
+```
+
+The launcher loads the owner-controlled credentials and settings files without displaying them. Only put trusted shell assignments in those files. The agent stops when the limit of started transcription tool calls is reached, even if the last call was cancelled; `ME4_MAX_ASR_REQUESTS=0` disables it. It is **not a monetary cap**: retries and model, TTS, and explicit web-search calls also cost money. Stop the session if noise causes repeated requests, monitor [API usage and pricing](https://developers.openai.com/api/docs/pricing/), and configure provider spending controls appropriate to your account. As of December 3, 2026, `gpt-transcribe` is listed at $0.0045 per audio minute, and audio-output prices are $12 per million tokens for `gpt-4o-mini-tts` and $20 per million for `gpt-realtime-2.1-mini`; token usage and total costs vary. The Speech model is scheduled for retirement on January 6, 2027, so test and migrate the Realtime backend before that date.
+
+A brief December 3 Realtime trial generated the correct written cited answer, but the user heard an incomplete answer and the microphone triggered additional requests. One timing-only software sample recorded 6.86 seconds from VAD end to playback start and 5.05 seconds for first-segment TTS; the run had six transcription calls. One playback-flagged software interruption took 21.3 ms from detected onset to cancellation completion. These are single observations, not reliable averages, mouth-to-speaker latency, or proof of successful intentional interruption. The Pi timing-only log is stored in its ignored `data/benchmarks` directory.
+
+## First run and repeated transcription troubleshooting
+
+A document index is created only after you ingest an archive. With no index, a greeting such as “Hello” and local tasks such as the clock still work. At startup the agent reports that documents are not loaded; a document question receives an explanation rather than a `FileNotFoundError`. To load your own archive on the Pi:
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/me4 ingest /path/to/evaluation.zip
+./run-voice.sh
+```
+
+Replace the path with the actual ZIP file. Ingestion prints a report and creates `data/index.db`; check for unsupported or unreadable files. If `ME4_DATABASE` is set in `~/.config/me4/settings.env`, load that trusted settings file into your terminal before ingesting (`set -a; . ~/.config/me4/settings.env; set +a`) so ingestion and the launcher use the same database. Do not replace an existing index with a demo archive unless you intend to do so.
+
+If many transcription requests occur while no one is speaking, press Ctrl-C and check the microphone selected by `.venv/bin/me4 devices`, lower its input gain in your system audio controls, reduce background speech, and use headphones or move the speaker away from the microphone. The program has no acoustic echo cancellation, and background speech can still trigger it. The default minimum submitted speech is 12 voiced 30 ms frames (360 ms); change `ME4_MIN_VOICED_FRAMES` in the trusted settings file to a value from 3 to 100 if needed. A higher value may miss short words and commands. `ME4_VAD_ONSET_FRAMES` controls how quickly speech interrupts playback separately. Three consecutive empty transcripts stop the session by default (`ME4_MAX_EMPTY_TRANSCRIPTS`; zero disables). A burst guard also stops the session before a fifth transcription request in 30 seconds (`ME4_MAX_ASR_PER_30_SECONDS=4`; zero disables), and the per-session request limit stops it too. If you are intentionally having fast consecutive turns, raise the burst setting after checking for noise. These guards cannot identify all noise or guarantee a cost limit; monitor usage. Restart `./run-voice.sh` after fixing the device or environment.
+
+## Latest Pi setup verification
+
+On December 3, 2026 the Pi's configured microphone and speaker passed format checks (16 kHz mono input and 24 kHz mono output), all 37 tests and the dependency check passed, and a temporary synthetic ZIP successfully indexed Markdown, DOCX, PDF and CSV files while reporting an unsupported file and an unreadable file. The temporary index was removed; the default index was not created or changed. A real evaluation ZIP must still be loaded using the ingestion command above. The microphone and acoustic benchmark require a participant and a suitable quiet setup.
+
+## Optional ViDoRe HR retrieval diagnostic
+
+The upstream [ME4 RAG benchmark](https://github.com/airimonda/me4-rag-bench) evaluates page retrieval, grounded generation, full answers, and CRAG truthfulness. Its official workflow needs a four-endpoint HTTP adapter, dataset packs, and a separate OpenRouter judge key; this project does not yet provide that adapter. Do not send the OpenAI key to its OpenRouter-only proxy. ViDoRe V3 is CC BY 4.0 (Loison et al., [dataset](https://huggingface.co/datasets/vidore/vidore_v3_hr)); CRAG is CC BY-NC 4.0 and is limited to non-commercial use ([upstream terms](https://github.com/airimonda/me4-rag-bench/blob/main/datasets/LICENSES.md)). No CRAG data was downloaded for this diagnostic.
+
+The supplied Pi already has the downloaded HR text sample at `data/benchmarks/vidore_hr_text.json`. To repeat the **non-official, text-only** 20-question retrieval check on the Pi without any API calls:
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/python -m benchmarks.vidore_hr run data/benchmarks/vidore_hr_text.json --questions 20
+```
+
+The script creates temporary ZIP batches and indexes, then removes them; it does not change `data/index.db`. It reports page-level nDCG@10 and Recall@10 after deduplication. Expect the saved snapshot to match the results in `benchmarks/RESULTS.md`; this is a first-20 convenience sample, not the official sample. It uses the full text corpus but does not use images. Pages with empty Markdown are unavailable to this text-only system.
+
+To fetch a fresh copy on a network-connected machine, from the project directory create a separate Python environment with the optional Parquet reader, then run:
+
+```sh
+python3 -m venv .venv-bench-fetch
+.venv-bench-fetch/bin/python -m pip install 'pyarrow>=14,<24'
+.venv-bench-fetch/bin/python -m benchmarks.vidore_hr fetch data/benchmarks/vidore_hr_text.json
+```
+
+The destination is overwritten by `fetch`; choose a new path to preserve the existing snapshot. The viewer and converted Parquet endpoints can change over time; compare the printed revision and file SHA-256 with `benchmarks/RESULTS.md`. Copy the public JSON and `benchmarks/vidore_hr.py` to the Pi if fetching elsewhere; do not copy credentials. The dataset and results folder are Git-ignored.
+
+For a small **paid** model-answer diagnostic, first load the Pi's trusted private credentials and non-secret settings into the shell as described above, then run:
+
+```sh
+.venv/bin/python -m benchmarks.vidore_hr run data/benchmarks/vidore_hr_text.json --questions 20 --answers 3 --review-output data/benchmarks/vidore_hr_review.json
+```
+
+The optional review file contains benchmark questions, reference answers and model answers. It is not an official judge. The printed complete-reference substring check can count valid paraphrases as misses and must not be called answer accuracy. The OpenAI API request will transmit the selected public question and retrieved excerpts to the provider and incur charges. The upstream official benchmark requires an adapter that handles its `e2e`, `gold`, and offline five-page `web` modes, plus its judge and token-proxy setup; none was run here.
+
+The same evaluator also accepts the Computer Science text corpus. The snapshot is already on the supplied Pi. To rerun retrieval without API calls:
+
+```sh
+.venv/bin/python -m benchmarks.vidore_hr run data/benchmarks/vidore_cs_text.json --questions 20
+```
+
+To fetch a fresh snapshot with the optional Parquet environment, use the same `fetch` command above with `data/benchmarks/vidore_cs_text.json --dataset cs`. Its observed revision and checksum are in `benchmarks/RESULTS.md`; it is also CC BY 4.0 and excludes images.
+
+## Session context and deterministic spreadsheet commands
+
+Voice sessions keep at most two previous user questions in memory to help resolve references. Prior answers and citations are not retained, prior questions are treated as untrusted context, and every answer must cite the current retrieved excerpts. Say “clear conversation” to clear this context. Compound questions joined with “and who/what/how/when/where/why/which” are retrieved in parts; it does not handle every grammar or guarantee answer coverage.
+
+For a deterministic, read-only spreadsheet lookup on the Pi, run:
+
+```sh
+.venv/bin/me4 sheet data/demo-evaluation/reference.zip '7-11_Store_Inventory_v2_no_circular_refs.xlsx' Inventory 'Unit Price (PHP)' --operation lookup --match-column 'Product Name' --match-value 'Coca-Cola Can 330ml'
+```
+
+The Pi test returned the value and cell `H2`. Change `--operation` to `count` or `sum` for nonempty selected cells; each contributing cell is listed. Filters use exact case-insensitive matches. Headers must be unique in row 1, sums require numbers, and a selected formula without a cached value causes an explicit error. This is a terminal tool, not a voice tool, and does not recalculate formulas. Large outputs can list many cells.
