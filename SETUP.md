@@ -95,7 +95,7 @@ me4 ask 'What do the documents say about the project deadline and its owner?'
 me4 voice
 ```
 
-The first command checks the index and model using text. In voice mode, speak naturally and pause; the program prints the transcript, answer and source labels. Interrupt during playback to test barge-in, then ask a new question. Press Ctrl-C to stop. Test a question the archive cannot answer; the expected behavior is an explicit uncertainty statement. If the service fails, check the printed error, connectivity, key and model access. Unverified provider/audio paths may require fixes on the target device. For a simple real-world task, say “add milk to my list”, then “show my list”. The list is held only in memory for this voice session and disappears when it ends. To erase it, say “clear my list” followed by “confirm clear list”; any different request cancels confirmation. For a separate web lookup, say “search the web for ...” or run `me4 ask "search the web for ..."`. This sends the question to the provider, may cost extra, and displays source URLs. For both sources, say “compare documents and web for ...” or run `me4 ask "compare documents and web for ..."`. The answer has separately cited document and web sections; it does not synthesize a conclusion across them. It makes two provider requests and may cost more; a failed or unsupported section is reported without hiding the other. Two initial Pi trials returned no citations; the diagnostic reported a citation-check failure and no usable web answer; the document instruction was then clarified, and one separate Pi document question returned a validated citation; that check did not assess factual accuracy or verify the combined path. The hosted web-search tool is required for explicit requests; after that change a third Pi comparison still returned no usable citations. A prior standalone synthetic Pi web-search request returned cited sources; real-world accuracy and availability still need evaluation. The agent does not control external services.
+The first command checks the index and model using text. In voice mode, speak naturally and pause; the program prints the transcript, answer and source labels. Interrupt during playback to test barge-in, then ask a new question. Press Ctrl-C to stop. Test a question the archive cannot answer; the expected behavior is an explicit uncertainty statement. If the service fails, check the printed error, connectivity, key and model access. Unverified provider/audio paths may require fixes on the target device. For a simple real-world task, say “add milk to my list”, then “show my list”. The list is held only in memory for this voice session and disappears when it ends. To erase it, say “clear my list” followed by “confirm clear list”; any different request cancels confirmation. For a separate web lookup, say “search the web for ...” or run `me4 ask "search the web for ..."`. This sends the question to the provider, may cost extra, and displays source URLs. For both sources, say “compare documents and web for ...” or run `me4 ask "compare documents and web for ..."`. The answer has separately cited document and web sections; it does not synthesize a conclusion across them. It makes two provider requests and may cost more; a failed or unsupported section is reported without hiding the other. Two initial Pi trials returned no citations; the diagnostic reported a citation-check failure and no usable web answer; the document instruction was then clarified, and one separate Pi document question returned a validated citation; that check did not assess factual accuracy or verify the combined path. The hosted web-search tool is required for explicit requests; after that change a third Pi comparison still returned no usable citations. A later standalone Pi search returned two source links, including the official Raspberry Pi domain, but its generated answer did not pass citation validation; the agent returned only the source list. Real-world accuracy and availability still need evaluation. The agent does not control external services.
 
 ## 5. Benchmark on the target
 
@@ -253,6 +253,132 @@ export ME4_SHEET_NAME='Inventory'
 ```
 
 The settings file can also contain these non-secret assignments; it takes precedence if it sets the same names. Ask, for example, “Spreadsheet lookup Price where Item equals Milk,” “Spreadsheet count Item,” or “Spreadsheet sum Price where Item equals Milk.” Use the actual column headers and values; matching is case-insensitive but otherwise exact. The command selects only the preconfigured workbook, reports cell references, rejects formulas without cached values, and refuses to read more than 20 matching cells aloud. Count means nonempty selected cells, not an estimate of all rows. Long cell values are refused. No spreadsheet code or instructions in cells are executed. Recalculate a copy in a spreadsheet application if a formula has no cached value. This limited syntax may be misrecognized by speech transcription; check the printed question and citations. Synthetic workbooks passed Pi tests; two microphone attempts stopped before the speaking cue, so real spoken accuracy is not established.
+
+## Optional small on-device voice command model
+
+A voice command model (VCM) recognizes a small fixed vocabulary without sending that utterance to speech recognition in the cloud. This is an optional experiment, not required for the functional commands below. The experimental English-only model recognizes only **“assistant time”** and **“assistant stop.”** Other utterances go to the configured cloud ASR as before. The agent still requires its API key at startup, and speaking a time answer uses cloud TTS. It does not recognize a speaker's identity and is not access control. False matches and missed commands are possible. It works only with `ME4_ASR_BACKEND=file` and an empty address phrase or `ME4_ADDRESS_PHRASE=assistant`; an incompatible configuration fails at startup. VAD interruption remains active, so even unrelated speech can interrupt playback.
+
+On the supplied Pi, the optional runtime and four model files are already installed in `~/.local/share/me4/vcm-gigaspeech`; they are disabled by default. To try them for one shell session:
+
+```sh
+cd ~/me4-voice-agent
+export ME4_ASR_BACKEND=file
+export ME4_VCM_MODEL_DIR="$HOME/.local/share/me4/vcm-gigaspeech"
+./run-voice.sh
+```
+
+If the trusted settings file sets the same variables, its values take precedence. An optional `ME4_VCM_THRESHOLD` from 0.05 to 0.95 defaults to 0.25; changing it trades missed commands against false triggers and requires testing in the actual room. Unset `ME4_VCM_MODEL_DIR` to disable the model. The model evaluates completed utterances up to four seconds; longer utterances fall back to cloud ASR. A failed local model is reported rather than silently treated as a recognized command.
+
+For a fresh Pi installation, the following downloads the published model and checks its archive before extracting it. It creates a new model directory and refuses to overwrite an existing one. This uses network access; review the [model documentation](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) and [upstream license discussion](https://github.com/k2-fsa/sherpa-onnx/issues/3802) before use or redistribution. The model archive's README states Apache-2.0, but questions about training-data terms and redistribution remain open. No independently trusted checksum was available for this download.
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/python -m ensurepip --upgrade
+.venv/bin/python -m pip install -e '.[vcm]'
+export ME4_VCM_TEMP="$(mktemp -d)"
+curl -fL --max-filesize 60000000 -o "$ME4_VCM_TEMP/model.tar.bz2" \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+.venv/bin/python - <<'PY'
+import os, pathlib, shutil, tarfile
+tmp = pathlib.Path(os.environ['ME4_VCM_TEMP'])
+with tarfile.open(tmp / 'model.tar.bz2') as archive:
+    entries = archive.getmembers()
+    if (len(entries) > 1000 or sum(e.size for e in entries) > 80000000 or
+        any(e.size > 20000000 or not (e.isfile() or e.isdir()) or
+            pathlib.PurePosixPath(e.name).is_absolute() or
+            '..' in pathlib.PurePosixPath(e.name).parts for e in entries)):
+        raise ValueError('Unsafe model archive')
+    archive.extractall(tmp, filter='data')
+source = tmp / 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01'
+destination = pathlib.Path.home() / '.local/share/me4/vcm-gigaspeech'
+destination.mkdir(parents=True, exist_ok=False)
+for name in ('tokens.txt', 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+             'decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+             'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx'):
+    shutil.copy2(source / name, destination / name)
+print('Installed model files in', destination)
+PY
+rm -rf "$ME4_VCM_TEMP"
+```
+
+The package installation and model files were tested on the supplied Pi; the exact combined fresh-install block has not been run as a whole. If a download or extraction fails, stop and inspect the error; an incomplete destination directory must be removed or renamed intentionally before retrying. One provider-generated 2.25-second “assistant time” sample was recognized and one silence sample was ignored. In that single Pi process, model startup took 1.351 seconds, offline command computation took 0.133 seconds, and peak process RSS was 93.6 MiB. A synthetic microphone pipeline also reached the local clock without calling cloud ASR. In one live test the participant spoke after the cue but no command was recognized or confirmation heard; the fake ASR fallback was not called, indicating the voice gate did not finish a turn. These results are not microphone-to-answer latency or reliability measurements.
+
+| Request | Actual support / requirement |
+|---|---|
+| Time, stop | Two optional local VCM phrases; a cloud-transcribed clock question also works. Stop and interruption still depend on VAD. |
+| Document questions and search | Cloud ASR for open-ended speech; document answers require the model API. Explicit web search can return source links without a validated answer. |
+| Media play/pause/skip/volume | Optional configured Home Assistant media entity; fixed commands, fake-service tests only. |
+| Lights on/off/dim/color; thermostat | Optional configured Home Assistant light or thermostat; state changes require confirmation and have only fake-service tests. |
+| Timers, alarms, reminders | One of each per running voice session; session-only, not persistent, and spoken alerts require cloud TTS. Fake-audio tests passed. |
+| Calls and messages | Optional configured Home Assistant notification or Twilio SMS/one-way automated call to one fixed number, each requiring confirmation. Fake-service tests only; no real call or message was sent. |
+
+These are capability categories, not measured rankings of how often people use commands. External integrations are disabled until configured; no real devices, contacts or external services were exercised by the integration tests.
+
+## Session timers, alarms and reminders
+
+These commands are processed locally after speech transcription. They work only while the current `./run-voice.sh` session remains active; exiting, restarting or reaching the transcription limit discards them. Spoken alerts require the configured cloud TTS and an available speaker; if speech fails, the alert is printed in the terminal. An alert waits while the agent or user is speaking, and a new utterance can interrupt it.
+
+- “Set a timer for one minute.”
+- “Set an alarm for 7:30 am.” The alarm uses the Pi's local clock and schedules the next occurrence; changing the system clock or a daylight-saving transition after scheduling can affect wall-clock accuracy.
+- “Remind me to stretch in ten minutes.”
+- “Show my timers” or “Cancel timer.” Use “cancel alarm” or “cancel reminder” for those items.
+
+Only one timer, one alarm and one reminder can be active at once; cancel an existing item before replacing it. Durations are limited to one second through 24 hours. These commands and an alert through fake audio were tested in software, not with a live participant.
+
+## Optional Home Assistant device and weather integration
+
+This integration needs a working [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/), a user-created token with appropriate access, and the specific devices or integrations already configured in Home Assistant. It is disabled until its URL, token and entity names are supplied. No actual Home Assistant instance or physical device was available during testing. A successful API response means Home Assistant accepted the request; it does not prove the physical device changed.
+
+In your private, owner-only `~/.config/me4/credentials.env`, add a trusted shell assignment for `ME4_HA_TOKEN` using your own token. Do not put it in chat or Git. In `~/.config/me4/settings.env`, add only the entity settings you intend to use, replacing all placeholders:
+
+```sh
+ME4_HA_URL='https://YOUR_HOME_ASSISTANT_HOST:8123'
+ME4_HA_LIGHT_ENTITY='light.YOUR_LIGHT'
+ME4_HA_MEDIA_PLAYER_ENTITY='media_player.YOUR_PLAYER'
+ME4_HA_CLIMATE_ENTITY='climate.YOUR_THERMOSTAT'
+ME4_HA_CLIMATE_UNIT='C'
+ME4_HA_WEATHER_ENTITY='weather.YOUR_WEATHER'
+ME4_HA_NOTIFY_ENTITY='notify.YOUR_NOTIFICATION_TARGET'
+```
+
+Entity IDs must be the exact lowercase IDs from Home Assistant. `ME4_HA_CLIMATE_UNIT=C` must be set only after verifying that the selected thermostat's service uses Celsius. HTTPS is required for non-loopback hosts by default. On a trusted local network only, `ME4_HA_ALLOW_INSECURE=1` permits HTTP; the bearer token and requests are then unencrypted on the network. Restart the voice session after changing settings.
+
+Supported exact examples are “turn on the lights,” “turn off the lights,” “dim the lights to 50 percent,” “set the lights to blue,” “play music,” “pause music,” “skip track,” “previous track,” “volume up,” “volume down,” “set volume to 40 percent,” and “set the thermostat to 22 degrees Celsius.” Play resumes the configured player; it does not search for arbitrary songs. Brightness accepts 1–100, volume 0–100, colors are red/blue/green/white/yellow/orange/purple, and the thermostat accepts 10–35 °C. “What is the weather?” reads the one configured weather entity and may report unavailable or stale data; it does not choose a location or forecast.
+
+For a notification, say “send a message” followed by the text; it targets the one configured `notify` entity, whose recipients you must verify in Home Assistant. Before **every external state change or notification**, the agent describes the target and action. Wait until it has finished speaking and for at least one second, then say “confirm action” within 60 seconds, or say “cancel action.” A different request cancels the pending action. The playback guard reduces echo-triggered confirmations but does not authenticate the speaker or guarantee that another person cannot confirm; use a trusted environment and appropriately restricted device credentials. Interrupting the agent after confirmation cannot reliably cancel a request already in flight. If an action times out or the response is unreadable, it may already have happened: check the device or notification history before retrying. The app does not automatically retry actions.
+
+## Optional fixed-contact Twilio calls and SMS
+
+This adapter is disabled by default. It needs a Twilio account, an authorized sender, a single recipient who has agreed to receive the communication, suitable account permissions and credit. Calls are **one-way automated spoken messages**, not interactive two-way conversations. No real call or SMS was sent during testing. The adapter uses the [Twilio Calls API](https://www.twilio.com/docs/voice/api/call-resource), [Messages API](https://www.twilio.com/docs/messaging/api/message-resource), and a scoped [API key](https://www.twilio.com/docs/usage/requests-to-twilio).
+
+Place your own `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `ME4_TWILIO_FROM` and `ME4_TWILIO_TO` values in the private credentials file. Use E.164 numbers, such as `+` followed by country code and number; never commit or print them. Set `ME4_TWILIO_ENABLED=1` in trusted settings only when you intend to enable this integration. The number is fixed in configuration; the agent does not resolve arbitrary contacts.
+
+Say “send SMS” followed by the intended message, or “call the configured contact and say” followed by the intended message. The agent reads back the exact fixed number and message and requires “confirm action” after playback, within 60 seconds. Say “cancel action” or ask another question to cancel. Calls disclose that they are automated and use provider speech. A provider acceptance does not prove delivery or that a call was answered. Timeouts and other ambiguous failures are not retried; check Twilio's call/message history before attempting again. The exact commands, confirmation, escaping and errors passed fake-HTTP tests only.
+
+## Optional reviewed GitHub upload
+
+The terminal-only upload tool can create **one new UTF-8 `.txt` or `.md` file per invocation**, from an explicitly selected local file (such as a prepared summary) or one selected member of a ZIP. It is not an automatic voice action and does not overwrite existing remote files. Before using it, make sure the repository's visibility and the file's contents are appropriate for the people who can access it. The scanner blocks common credential patterns and sensitive filenames, but cannot prove a file contains no secrets or private information.
+
+First preview, replacing every placeholder with the exact values. `--show` explicitly displays the text as a JSON-escaped string, so terminal control characters are not executed; omit it to display only metadata and the content hash. Review the entire content, repository, branch, destination and visibility before proceeding:
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/me4 github-upload preview --source /path/to/summary.md \
+  --repository OWNER/REPOSITORY --branch BRANCH --destination reports/summary.md --show
+```
+
+For a selected ZIP member, replace `--source /path/to/summary.md` with `--source /path/to/documents.zip --member path/to/selected.txt`. Unsafe ZIP paths, duplicate entries, symlinks, oversized content, non-text formats and `PROMPT.md` are rejected. Binary Office/PDF files are not supported by this uploader. If and only if you explicitly approve that exact content and destination, provide a GitHub token privately and copy the preview's `confirmation` value:
+
+```sh
+read -rs GITHUB_TOKEN
+export GITHUB_TOKEN
+.venv/bin/me4 github-upload upload --source /path/to/summary.md \
+  --repository OWNER/REPOSITORY --branch BRANCH --destination reports/summary.md \
+  --confirm PASTE_PREVIEW_CONFIRMATION --confirm-disclosure
+unset GITHUB_TOKEN
+```
+
+The confirmation binds the bytes, repository, branch and path; changing any requires a new preview. A fine-grained token needs repository Contents write permission; follow [GitHub's Contents API guidance](https://docs.github.com/en/rest/repos/contents). A 401/403/404 may mean missing permissions or an unavailable destination. A conflict may mean the path already exists; the tool never supplies the SHA required to overwrite it. A network timeout may occur after GitHub has created a file, so inspect the repository before retrying. Fake responses tested confirmation, conflicts and network failures; **no real upload has been performed**. The user's separate authorization to push this project's code does not authorize uploading arbitrary reference documents.
 
 ## Optional ViDoRe HR retrieval diagnostic
 
