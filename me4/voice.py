@@ -548,7 +548,7 @@ async def run(database):
                                 turn.cancel()
                                 try: await turn
                                 except asyncio.CancelledError: pass
-                                event('interruption_stopped', during_playback=True)
+                                event('interruption_stopped', during_playback=True, voiced_frames=voiced + 1)
                             else:
                                 processing_interruption = turn
                     if active:
@@ -563,7 +563,7 @@ async def run(database):
                                 try: await processing_interruption
                                 except asyncio.CancelledError: pass
                                 processing_interruption = None
-                                event('interruption_stopped', during_playback=during_playback)
+                                event('interruption_stopped', during_playback=during_playback, voiced_frames=voiced)
                         if asr_backend == 'realtime' and streaming_task is None and voiced >= minimum_voiced:
                             if not rate_guard.reserve(time.monotonic()) or not request_budget.reserve():
                                 print('Transcription request limit reached; stopping. Check microphone noise and audio devices.', flush=True)
@@ -591,7 +591,7 @@ async def run(database):
                             processing_interruption = None
                             if voiced >= minimum_voiced:
                                 sequence += 1
-                                event('speech_end', turn=sequence)
+                                event('speech_end', turn=sequence, voiced_frames=voiced, captured_frames=len(frames))
                                 if streaming_queue is not None:
                                     try:
                                         streaming_queue.put_nowait(None)

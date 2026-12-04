@@ -60,13 +60,15 @@ class VoiceFlowTests(unittest.IsolatedAsyncioTestCase):
         settings = {'OPENAI_API_KEY':'test-placeholder', 'ME4_READY_BEEP':'0', 'ME4_ASR_BACKEND':'file',
                     'ME4_MAX_ASR_REQUESTS':'2', 'ME4_VCM_MODEL_DIR':'', 'ME4_VAD_ONSET_FRAMES':'8',
                     'ME4_MIN_VOICED_FRAMES':'12'}
-        out = io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, settings), \
+        out = io.StringIO(); events = []
+        with tempfile.TemporaryDirectory() as tmp, patch('me4.voice.event', side_effect=lambda name, **fields: events.append((name, fields))), patch.dict(os.environ, settings), \
              patch.object(mcp,'ClientSession',Session), patch.object(mcp.client.stdio,'stdio_client',stdio), \
              patch.object(sounddevice,'RawInputStream',Input), patch.object(sounddevice,'RawOutputStream',Output), \
              patch.object(webrtcvad,'Vad',VAD), redirect_stdout(out):
             await asyncio.wait_for(run(os.path.join(tmp, 'missing.db')), timeout=3)
         self.assertTrue(cancelled)
+        self.assertTrue(any(name == 'interruption_stopped' and fields.get('voiced_frames') == 12 for name, fields in events))
+        self.assertTrue(any(name == 'speech_end' and fields.get('captured_frames', 0) >= fields.get('voiced_frames', 1) for name, fields in events))
         self.assertEqual(calls.count('transcribe'), 2)
         self.assertNotIn('Hello. How can I help?', out.getvalue())
 
