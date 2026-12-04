@@ -23,3 +23,13 @@ class SheetTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.query('sum','Item')
         with self.assertRaises(ValueError): self.query('lookup','missing')
         with self.assertRaises(ValueError): query_sheet(str(self.path),'../book.xlsx','Stock','lookup','Item')
+
+    def test_spoken_lookup_uses_real_workbook(self):
+        import asyncio, os
+        from unittest.mock import patch
+        from me4.agent import answer_question
+        settings = {'ME4_SHEET_ARCHIVE': str(self.path), 'ME4_SHEET_FILE': 'book.xlsx', 'ME4_SHEET_NAME': 'Stock'}
+        with patch.dict(os.environ, settings):
+            answer, citations = asyncio.run(answer_question('spreadsheet sum Price where Item equals Milk', 'unused.db'))
+        self.assertIn('15 [E1] [E2]', answer)
+        self.assertIn('cell B2', citations[0]); self.assertIn('cell B4', citations[1])
