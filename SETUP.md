@@ -124,7 +124,7 @@ Tests use small synthetic files and a fake model, not a provider or real audio. 
 
 The model response is streamed into a buffer by default; the complete response is checked for valid citation labels before speech begins. If the chosen model or provider does not support streaming, export `ME4_MODEL_STREAM=0` before starting the agent. This is a manual fallback: provider errors are reported rather than silently retried with different behavior.
 
-By default the microphone uses eight consecutive 30 ms speech frames to start a turn and keeps at least 300 ms of preceding sound. Set `ME4_VAD_ONSET_FRAMES` to an integer from 3 to 15 to adjust the tradeoff: a higher value may reduce false starts but delay or miss short speech. Use headphones while testing the normal launcher; the optional echo-cancel route is described below and needs further live validation. TTS requests the next validated segment while the current segment plays; each segment is still returned whole. ASR receives the completed recording. The Pi and provider processed a live microphone question; after adjusting onset from three to eight frames, the user heard a cited answer and confirmed it stopped when interrupted. Earlier attempts failed; measured interruption timing and repeatability remain unverified.
+By default the microphone uses eight consecutive 30 ms speech frames to start a turn and keeps at least 300 ms of preceding sound. Set `ME4_VAD_ONSET_FRAMES` to an integer from 3 to 15 to adjust the tradeoff: a higher value may reduce false starts but delay or miss short speech. Use headphones while testing the normal launcher; the optional echo-cancel route is described below and needs further live validation. TTS requests the next validated segment while the current segment plays; each segment is still returned whole. By default ASR receives the completed recording; the optional Realtime path below sends audio during capture. The Pi and provider processed a live microphone question; after adjusting onset from three to eight frames, the user heard a cited answer and confirmed it stopped when interrupted. Earlier attempts failed; measured interruption timing and repeatability remain unverified.
 
 
 For a repeatable interruption check, try ten deliberate interruptions and ten short acknowledgments with headphones, then repeat at a fixed speaker volume. Record false stops, missed interruptions and whether speech onset was preserved. Acknowledgments currently interrupt rather than resume; no biometric enrollment is used. The streaming, cancellation and echo tradeoffs are simulated only until these trials run on the Pi.
@@ -139,6 +139,20 @@ export ME4_REALTIME_TTS_MODEL=gpt-realtime-2.1-mini
 ```
 
 The Pi passed one short synthetic Realtime MCP request with independent ASR verification. This adds a paid transcription per segment. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer; a later independently verified short standalone sample was heard in full. A complete Realtime voice conversation and interruption remain unverified.
+
+### Optional streaming transcription
+
+The default `ME4_ASR_BACKEND=file` waits until speech ends, then uploads a WAV recording. To experiment with sending audio while a detected utterance is in progress, set the following in the trusted settings file, or export them before launching if the settings file does not override them:
+
+```sh
+export ME4_ASR_BACKEND=realtime
+export ME4_REALTIME_ASR_MODEL=gpt-transcribe
+./run-voice.sh
+```
+
+The local ASR MCP server opens a fresh provider session at speech onset, sends bounded audio batches including pre-roll, and waits for the final transcript associated with the committed audio before answering. It resamples the 16 kHz microphone signal to the Realtime API's 24 kHz PCM format. It stops if audio input or the outbound queue loses frames, cancels superseded turns, and closes sessions on errors or expiry. These protections do not guarantee speech accuracy. Opening a streaming session happens at detected onset—even if speech later proves too short—so noise and false triggers can incur charges. The request and burst guards count these sessions, but are not spending caps. Set `ME4_ASR_BACKEND=file` to use the default again. `ME4_MCP_LOG_LEVEL` controls speech-server logging and defaults to `WARNING` to avoid a line per audio batch.
+
+One synthetic provider-generated audio sample passed through the Pi's actual MCP service and its streaming transcript contained the expected words. A live attempt triggered before the participant's cue and did not produce a clear answer. Microphone accuracy, interruptions, latency and real-world cost need further measurement; leave the default file backend in place for a demo unless the streaming path has been tested in that room. See the official [Realtime transcription guide](https://developers.openai.com/api/docs/guides/realtime-transcription).
 
 ## Cost-conscious Pi configuration
 
