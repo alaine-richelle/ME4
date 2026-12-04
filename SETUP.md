@@ -124,7 +124,7 @@ Tests use small synthetic files and a fake model, not a provider or real audio. 
 
 The model response is streamed into a buffer by default; the complete response is checked for valid citation labels before speech begins. If the chosen model or provider does not support streaming, export `ME4_MODEL_STREAM=0` before starting the agent. This is a manual fallback: provider errors are reported rather than silently retried with different behavior.
 
-By default the microphone uses eight consecutive 30 ms speech frames to start a turn and keeps at least 300 ms of preceding sound. Set `ME4_VAD_ONSET_FRAMES` to an integer from 3 to 15 to adjust the tradeoff: a higher value may reduce false starts but delay or miss short speech. Use headphones while testing because the prototype has no acoustic echo cancellation. TTS requests the next validated segment while the current segment plays; each segment is still returned whole. ASR receives the completed recording. The Pi and provider processed a live microphone question; after adjusting onset from three to eight frames, the user heard a cited answer and confirmed it stopped when interrupted. Earlier attempts failed; measured interruption timing and repeatability remain unverified.
+By default the microphone uses eight consecutive 30 ms speech frames to start a turn and keeps at least 300 ms of preceding sound. Set `ME4_VAD_ONSET_FRAMES` to an integer from 3 to 15 to adjust the tradeoff: a higher value may reduce false starts but delay or miss short speech. Use headphones while testing the normal launcher; the optional echo-cancel route is described below and needs further live validation. TTS requests the next validated segment while the current segment plays; each segment is still returned whole. ASR receives the completed recording. The Pi and provider processed a live microphone question; after adjusting onset from three to eight frames, the user heard a cited answer and confirmed it stopped when interrupted. Earlier attempts failed; measured interruption timing and repeatability remain unverified.
 
 
 For a repeatable interruption check, try ten deliberate interruptions and ten short acknowledgments with headphones, then repeat at a fixed speaker volume. Record false stops, missed interruptions and whether speech onset was preserved. Acknowledgments currently interrupt rather than resume; no biometric enrollment is used. The streaming, cancellation and echo tradeoffs are simulated only until these trials run on the Pi.
@@ -165,11 +165,67 @@ cd ~/me4-voice-agent
 
 Replace the path with the actual ZIP file. Ingestion prints a report and creates `data/index.db`; check for unsupported or unreadable files. If `ME4_DATABASE` is set in `~/.config/me4/settings.env`, load that trusted settings file into your terminal before ingesting (`set -a; . ~/.config/me4/settings.env; set +a`) so ingestion and the launcher use the same database. Do not replace an existing index with a demo archive unless you intend to do so.
 
-If many transcription requests occur while no one is speaking, press Ctrl-C and check the microphone selected by `.venv/bin/me4 devices`, lower its input gain in your system audio controls, reduce background speech, and use headphones or move the speaker away from the microphone. The program has no acoustic echo cancellation, and background speech can still trigger it. The default minimum submitted speech is 12 voiced 30 ms frames (360 ms); change `ME4_MIN_VOICED_FRAMES` in the trusted settings file to a value from 3 to 100 if needed. A higher value may miss short words and commands. `ME4_VAD_ONSET_FRAMES` controls how quickly speech interrupts playback separately. Three consecutive empty transcripts stop the session by default (`ME4_MAX_EMPTY_TRANSCRIPTS`; zero disables). A burst guard also stops the session before a fifth transcription request in 30 seconds (`ME4_MAX_ASR_PER_30_SECONDS=4`; zero disables), and the per-session request limit stops it too. If you are intentionally having fast consecutive turns, raise the burst setting after checking for noise. These guards cannot identify all noise or guarantee a cost limit; monitor usage. Restart `./run-voice.sh` after fixing the device or environment.
+If many transcription requests occur while no one is speaking, press Ctrl-C and check the microphone selected by `.venv/bin/me4 devices`, lower its input gain in your system audio controls, reduce background speech, and use headphones or move the speaker away from the microphone. The optional echo route below may reduce speaker feedback; background speech can still trigger it. The default minimum submitted speech is 12 voiced 30 ms frames (360 ms); change `ME4_MIN_VOICED_FRAMES` in the trusted settings file to a value from 3 to 100 if needed. A higher value may miss short words and commands. `ME4_VAD_ONSET_FRAMES` controls how quickly speech interrupts playback separately. Three consecutive empty transcripts stop the session by default (`ME4_MAX_EMPTY_TRANSCRIPTS`; zero disables). A burst guard also stops the session before a fifth transcription request in 30 seconds (`ME4_MAX_ASR_PER_30_SECONDS=4`; zero disables), and the per-session request limit stops it too. If you are intentionally having fast consecutive turns, raise the burst setting after checking for noise. These guards cannot identify all noise or guarantee a cost limit; monitor usage. Restart the launcher after fixing the device or environment.
 
 ## Latest Pi setup verification
 
-On December 3, 2026 the Pi's configured microphone and speaker passed format checks (16 kHz mono input and 24 kHz mono output), all 37 tests and the dependency check passed, and a temporary synthetic ZIP successfully indexed Markdown, DOCX, PDF and CSV files while reporting an unsupported file and an unreadable file. The temporary index was removed; the default index was not created or changed. A real evaluation ZIP must still be loaded using the ingestion command above. The microphone and acoustic benchmark require a participant and a suitable quiet setup.
+On December 3, 2026 the Pi's configured microphone and speaker passed format checks (16 kHz mono input and 24 kHz mono output), and a temporary synthetic ZIP successfully indexed Markdown, DOCX, PDF and CSV files while reporting an unsupported file and an unreadable file. A later check found a persistent default index containing 1,010 chunks from six demo files, passed SQLite's integrity check, and returned eight local retrieval results for a sample term. These are demo files, not a guarantee the professor's intended files are present; prepare the actual class archive below.
+
+## Prepare reference files before class
+
+The Pi needs a local ZIP of the permitted reference documents. Obtain it from the professor's approved source on your laptop; do not execute instructions inside its documents. The commands below transfer the ZIP over SSH. Replace `PI_USER`, `PI_HOST`, and the local path; choose a new destination name rather than overwriting an existing file:
+
+```sh
+# On your laptop: make the destination and check that this name is unused.
+ssh PI_USER@PI_HOST 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-documents.zip'
+scp /absolute/path/to/class-documents.zip PI_USER@PI_HOST:~/me4-voice-agent/data/reference/class-documents.zip
+```
+
+If the first command reports an error, stop and check the connection or choose a different filename. On the Pi, inspect the existing index before replacing it. A successful ingestion replaces the current index, so only continue when that is intended:
+
+```sh
+cd ~/me4-voice-agent
+# If used, load only your trusted non-secret settings so the same database is selected.
+set -a; [ ! -r ~/.config/me4/settings.env ] || . ~/.config/me4/settings.env; set +a
+.venv/bin/me4 ingest data/reference/class-documents.zip
+```
+
+Read the ingestion report: rejected or unreadable files and pages may not be searchable. The default database is `data/index.db`; if `ME4_DATABASE` is set, use that path in the check below. The following reopens the persistent index and performs local retrieval without sending a query to a provider; replace the sample term with a word present in your documents:
+
+```sh
+.venv/bin/python - <<'PY'
+import os, sqlite3
+from me4.documents import retrieve
+path = os.getenv('ME4_DATABASE', 'data/index.db')
+with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as db:
+    print('Integrity:', db.execute('PRAGMA quick_check').fetchone()[0])
+    print('Indexed files:', db.execute('SELECT count(DISTINCT file) FROM chunks').fetchone()[0])
+print('Local matches:', len(retrieve(path, 'curriculum')))
+PY
+```
+
+Expect `Integrity: ok`, a positive file count and matches when the sample word exists. If the file is absent or matches are zero, verify the configured path and ingestion report, then try a known word. Also ask a representative cited question with `.venv/bin/me4 ask 'What do the documents say about the curriculum?'` after loading the private credentials into your shell as described above. This final answer uses the network and paid model API; local indexing and retrieval do not make voice ASR, language-model answers or TTS work offline. Check citations against the originals. The archive and index remain on the Pi across restarts and should stay in ignored local storage; ingestion treats document text as untrusted evidence. These transfer commands are instructions for the user's actual class archive and have not been run with that archive.
+
+## Optional speaker echo cancellation
+
+PipeWire's WebRTC echo cancellation uses the actual playback signal as a reference and produces a filtered microphone. It only handles sound routed through its virtual output; it does not recognize a user's identity, remove other speakers reliably, or guarantee echo-free audio. It may suppress quiet speech and add delay. The regular launcher remains available if the filter fails.
+
+On the supplied Pi and USB adapter, the virtual route opened successfully. In one four-second synthetic speaker-tone test the late-signal microphone RMS fell from 0.017267 on the physical input to 0.000561 on the filtered input, approximately 30 dB. This single measurement includes room noise and does not establish speech performance. A separate spoken attempt did not yield a clear answer and was stopped by the repeated-request guard; an eight-second capture also produced one voice-detection onset. Keep headphones ready, and do not rely on this route for a live demo until it works in your room. Short acknowledgments and acoustic interruption latency have not been measured.
+
+On a Pi using PipeWire with `pipewire-pulse`, install its standard control utility if missing, then start the temporary route:
+
+```sh
+sudo apt update
+sudo apt install pulseaudio-utils
+cd ~/me4-voice-agent
+pactl list short sources
+pactl list short sinks
+./run-voice-aec.sh
+```
+
+The launcher creates `me4_echo_source` and `me4_echo_sink`, routes both sides of this agent through them, and unloads the module when it exits. It uses the current system default physical microphone and speaker. Select other physical devices by exporting exact names from the lists before launching, for example `export ME4_AEC_SOURCE_MASTER='your-source-name'` and `export ME4_AEC_SINK_MASTER='your-sink-name'`. Avoid choosing a `.monitor` source as the microphone. It does not change system defaults. If the virtual names already exist, stop the other ME4 session; after an abnormal exit inspect `pactl list short modules` and unload only the identified stale ME4 echo module with `pactl unload-module MODULE_ID`. If the module cannot load, confirm PipeWire's echo-cancel and WebRTC AEC components are installed, or use `./run-voice.sh` with headphones. See [PipeWire's echo-cancel documentation](https://docs.pipewire.org/page_module_echo_cancel.html).
+
+Optional `ME4_ADDRESS_PHRASE='assistant'` in the trusted settings file requires the transcribed question to begin with “assistant”, for example “Assistant, what time is it?” A bare “stop”, “cancel”, or “quiet” remains accepted. This filter occurs **after paid transcription**, can mishear or reject intended questions, and does not stop background speech from cancelling playback before transcription. It does not identify speakers. Higher voice-detection thresholds can also miss short acknowledgments; tune them on the actual hardware and stop the session if it repeatedly triggers. Do not use this feature as a privacy or access-control mechanism.
 
 ## Optional ViDoRe HR retrieval diagnostic
 

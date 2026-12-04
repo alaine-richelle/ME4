@@ -11,7 +11,9 @@ cd ~/me4-voice-agent
 ./run-voice.sh
 ```
 
-Wait for “Listening,” ask one question at a time, and pause while it answers. Use headphones or keep the speaker away from the microphone to reduce feedback. The voice is AI-generated. Say “stop” to interrupt; press Ctrl-C to end. ASR calls cost money and the session has a request limit. Short utterances and interruptions can be missed; echo may trigger extra requests. The default speech endpoint is scheduled to retire January 6, 2027.
+Before class, transfer the approved reference ZIP to the Pi, ingest it, and check the persistent index and a cited sample answer using the ordered steps in [SETUP.md](SETUP.md#prepare-reference-files-before-class). The supplied demo index contains six demo files; confirm it is the material required for your class. Local indexing and retrieval work without the Internet, but live voice and generated answers require an Internet connection and working API credentials.
+
+Wait for “Listening,” ask one question at a time, and pause while it answers. Use headphones or keep the speaker away from the microphone to reduce feedback. An optional `./run-voice-aec.sh` route attempts to reduce echo with PipeWire; a spoken trial did not produce a clear answer, so keep the ordinary headphone setup as a fallback. The voice is AI-generated. Say “stop” to interrupt; press Ctrl-C to end. ASR calls cost money and the session has a request limit. Short utterances and interruptions can be missed; echo or other speech may trigger extra requests. The default speech endpoint is scheduled to retire January 6, 2027.
 
 ## Questions tested against these files
 
@@ -41,7 +43,7 @@ The terminal `me4 sheet` command now performs deterministic lookups, counts and 
 
 1. Improve experimental compound-question retrieval: one Pi example improved, but held-out ViDoRe samples regressed. The baseline remains the default.
 2. Test the new two-question, session-only context with real spoken follow-ups; prior questions are untrusted and current evidence supplies citations.
-3. Improve turn-taking with microphone calibration, echo cancellation or headphones, and explicit tests for short acknowledgments and interruptions. Avoid biometric enrollment. Any tuning needs the actual Pi, microphone and speaker; stronger detection can miss short speech.
+3. Improve turn-taking with microphone calibration, the optional echo-cancel route or headphones, and repeated tests for short acknowledgments and interruptions. The echo-cancel route reduced the measured level of one synthetic test tone, but a live voice attempt produced repeated triggers and no clear answer. Avoid biometric enrollment. Stronger detection can miss short speech.
 4. Test streaming ASR and lower-latency speech output while preserving pre-roll, cancellation and evidence validation. The current ASR waits for an utterance; model text and Realtime speech are buffered before output. Real audio and provider measurements are needed.
 5. Extend the new terminal-only spreadsheet lookup/count/sum tool to voice and additional operations after testing missing caches, large outputs and unsupported formats.
 6. Validate and migrate the Realtime speech backend before the current Speech model retires. It passed synthetic MCP checks but one live answer was incomplete. It now compares both the provider transcript and an independently transcribed waveform against the requested text before playback; one short combined provider test passed, but live playback remains unverified. It adds cost and latency, may reject valid speech, and cannot prove waveform correctness.
