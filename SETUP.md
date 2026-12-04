@@ -88,6 +88,23 @@ In trusted settings, `ME4_READY_BEEP=0` disables the cue. `ME4_READY_BEEP_MS` ac
 
 **If speech repeatedly interrupts processing:** In a six-second quiet-room Pi check with a fan present, VAD mode 2 marked 196 of 200 frames as speech; the USB adapter had automatic gain enabled. Temporarily lowering capture gain reduced signal level but still produced speech-like runs, and a spoken document attempt still failed. This does not prove the fan is the only cause or that changing gain fixes the problem. Check microphone placement and system input levels, try a quieter location or a different microphone, and compare normal speech with silence. Keep a way to interrupt playback; aggressive detection settings can miss real speech. The opt-in `ME4_BENCHMARK_FILE` records timing events and, for speech end and interruption, counts of 30 ms voiced/captured frames. It does not store audio or transcripts, but timing patterns can still reveal activity, so keep the file private and delete it when finished.
 
+### Optional local noise suppression (experimental)
+
+The normal physical USB route currently has no PipeWire filter. File ASR sends the completed audio to the provider; this code does not request a special voice-isolation setting. The optional Realtime ASR session also does not set `noise_reduction`; its provider default is not verified. [OpenAI documents optional Realtime noise reduction](https://developers.openai.com/api/reference/resources/realtime/client-events), but it runs at the provider and cannot prevent this application's earlier local VAD from firing. Acoustic echo cancellation uses a reference from the speaker; the optional PipeWire route described below is separate. Neither distinguishes the intended user from another person reliably.
+
+The optional **SpeexDSP** preprocessor runs locally before both VAD and ASR. It is off by default and is not an AI model or echo canceller. It adapts to noise; it can also remove soft speech and alter word beginnings or endings. It does not guarantee fan removal or speaker separation. The supplied Pi has `libspeexdsp1` 1.2.1-3build1; on a compatible Ubuntu Pi where it is absent, install it with `sudo apt install libspeexdsp1` (network and administrator permission required). See the [Speex preprocessor API](https://www.speex.org/docs/api/speex-api-reference/group__SpeexPreprocessState.html).
+
+To try it after loading the private credentials and trusted audio settings into the shell as described above, run:
+
+```sh
+cd ~/me4-voice-agent
+ME4_NOISE_FILTER=speex ME4_NOISE_SUPPRESS_DB=-18 .venv/bin/me4 voice
+```
+
+The level is a maximum noise attenuation in dB, from -40 through -3; a more negative value can damage speech more. `ME4_NOISE_FILTER=off` is the default. If using `run-voice.sh`, put the same **non-secret** assignments in the trusted `~/.config/me4/settings.env`, taking care not to duplicate conflicting values; that launcher reloads settings after shell variables. An unavailable or incompatible library reports an error instead of silently claiming to filter. Both file and Realtime ASR receive the filtered frames, after readiness gating and before local VAD/pre-roll; barge-in remains enabled. The filter keeps state locally and does not write audio files. Existing voice-mode terminal output can display transcripts; avoid redirecting it to shared logs.
+
+A synthetic Pi benchmark processed 300 seconds of generated audio in 0.521 CPU seconds (0.052 ms per 30 ms frame); the process peak RSS rose from 20,284 to 20,412 KiB in that single run, not a precise incremental memory measurement. A synthetic impulse peaked 10 ms later through the filter, excluding capture, buffering and provider delays. In one six-second live microphone sample with fan state unknown, both raw and filtered VAD reported zero speech frames; median normalized RMS changed from 0.002979 to 0.000478. No audio was saved. These checks do **not** verify fan-on speech intelligibility, soft words, natural pauses, echo, interruptions, or false-trigger rates. Do not rely on the filter for class until tested in the actual room. It sends modified audio to the same provider; API token usage or cost savings have not been established. Stronger filtering does not guarantee fewer billed requests.
+
 ## 3. Ingest an evaluation ZIP
 
 ```sh
