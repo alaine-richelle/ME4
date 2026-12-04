@@ -50,6 +50,14 @@ class SegmentTests(unittest.IsolatedAsyncioTestCase):
             await play_segments(['one'], synthesize, play)
 
 class OnsetConfigTests(unittest.TestCase):
+    def test_silence_window_is_bounded_and_aligned(self):
+        from me4.voice import silence_frames
+        from unittest.mock import patch
+        import os
+        with patch.dict(os.environ, {'ME4_VAD_SILENCE_MS': '900'}): self.assertEqual(silence_frames(), 30)
+        for value in ('0', '301', '1501', 'bad'):
+            with self.subTest(value=value), patch.dict(os.environ, {'ME4_VAD_SILENCE_MS': value}):
+                with self.assertRaises(ValueError): silence_frames()
     def test_onset_configuration_and_bounds(self):
         import os
         from unittest.mock import patch

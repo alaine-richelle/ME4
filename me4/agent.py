@@ -67,17 +67,17 @@ def validate_answer(answer, evidence):
     return answer
 
 
-async def compare_document_and_web(question, database, client=None, history=None):
+async def compare_document_and_web(question, database, client=None, history=None, on_model_event=None, web_question=None):
     """Keep independently validated document and web findings clearly separated."""
     from .web import search_web
     from .errors import user_error
 
     try:
-        document, document_sources = await answer_question(question, database, client, history, _documents_only=True)
+        document, document_sources = await answer_question(question, database, client, history, _documents_only=True, on_model_event=on_model_event)
     except Exception as exc:
         document, document_sources = 'Document lookup failed. ' + user_error(exc), []
     try:
-        web, web_sources = await search_web(question, client)
+        web, web_sources = await search_web(web_question if web_question is not None else question, client)
     except Exception as exc:
         web, web_sources = 'Web lookup failed. ' + user_error(exc), []
 
@@ -90,7 +90,7 @@ async def compare_document_and_web(question, database, client=None, history=None
     return f'Document findings: {document}\n\nExternal web findings: {web}', document_sources + web_sources
 
 
-async def answer_question(question, database, client=None, history=None, *, _documents_only=False):
+async def answer_question(question, database, client=None, history=None, *, _documents_only=False, on_model_event=None):
     # A narrow deterministic tool avoids interpreting arbitrary document text
     # as an instruction to perform an external action.
     if not _documents_only and re.match(r'^\s*(?:(?:please|can you|could you)\s+)?(?:upload|publish|push)\b', question, re.I):
@@ -113,9 +113,15 @@ async def answer_question(question, database, client=None, history=None, *, _doc
     if not _documents_only and re.fullmatch(r'\s*(?:(?:what(?: is|\x27s)? )?(?:the )?(?:local )?(?:time|date)(?: is it)?)[?.! ]*', question, re.I):
         now = datetime.now().astimezone()
         return now.strftime('The local date and time is %A, %B %d, %Y at %I:%M %p %Z.'), []
+    separate = re.fullmatch(r'\s*compare (?:the )?documents? for\s+(.+?)\s+and\s+(?:the )?web for\s+(.+)', question, re.I | re.S)
+    if separate and not _documents_only:
+        document_question, web_question = (part.strip() for part in separate.groups())
+        if not document_question or not web_question:
+            return 'Please provide a document question and a separate web question.', []
+        return await compare_document_and_web(document_question, database, client, history, on_model_event, web_question)
     comparison = re.fullmatch(r'\s*compare (?:the )?documents? (?:and|with) (?:the )?web (?:for|about)\s+(.+)', question, re.I | re.S)
     if comparison and not _documents_only:
-        return await compare_document_and_web(comparison.group(1).strip(), database, client, history)
+        return await compare_document_and_web(comparison.group(1).strip(), database, client, history, on_model_event)
     web_request = re.fullmatch(r'\s*search (?:the )?web for (.+)', question, re.I | re.S)
     if web_request and not _documents_only:
         from .web import search_web
@@ -137,13 +143,19 @@ async def answer_question(question, database, client=None, history=None, *, _doc
         client = AsyncOpenAI(timeout=45, max_retries=1)
     # Buffer the entire streamed response: no unvalidated claim reaches TTS.
     streaming = os.getenv('ME4_MODEL_STREAM', '1') == '1'
+    if on_model_event is not None: on_model_event('model_request_start')
     response = await client.chat.completions.create(model=os.getenv('ME4_CHAT_MODEL', 'gpt-4o-mini'), messages=make_request(retrieval_question, labeled, history), temperature=0, stream=streaming)
     if streaming:
         pieces = []
         finish_reason = None
+        first_text = False
         async for part in response:
             if part.choices:
-                pieces.append(part.choices[0].delta.content or '')
+                chunk = part.choices[0].delta.content or ''
+                if chunk and not first_text:
+                    first_text = True
+                    if on_model_event is not None: on_model_event('model_first_text')
+                pieces.append(chunk)
                 finish_reason = getattr(part.choices[0], 'finish_reason', None) or finish_reason
         text = ''.join(pieces)
     else:

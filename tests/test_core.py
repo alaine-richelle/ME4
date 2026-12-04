@@ -56,8 +56,10 @@ class CoreTests(unittest.TestCase):
                         yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=piece), finish_reason='stop' if piece.endswith('Ada [E2].') else None)])
                 return stream()
         c = Completions(); client = SimpleNamespace(chat=SimpleNamespace(completions=c))
-        answer, cites = asyncio.run(answer_question('comet', self.db, client))
+        metrics = []
+        answer, cites = asyncio.run(answer_question('comet', self.db, client, on_model_event=metrics.append))
         self.assertEqual(len(c.evidence), 2); self.assertEqual(len(cites), 2)
+        self.assertEqual(metrics, ['model_request_start', 'model_first_text'])
     def test_wav_format(self):
         import wave
         with wave.open(io.BytesIO(wav_bytes(b'\0'*960))) as w:

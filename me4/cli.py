@@ -110,7 +110,7 @@ def benchmark_report(events):
     def stats(values):
         values.sort()
         return {'n': len(values), 'mean_ms': round(statistics.mean(values), 1), 'median_ms': round(statistics.median(values), 1), 'p95_ms': round(values[max(0, __import__('math').ceil(.95*len(values))-1)], 1)} if values else {'n': 0}
-    result = {name: stats(values) for name, values in {'speech_end_to_playback': delta('speech_end','playback_start'), 'asr': delta('asr_start','asr_end'), 'model': delta('model_start','model_end'), 'tts': delta('tts_start','tts_end'), 'speech_detection_to_stop': interruptions, 'speech_detection_to_stop_during_playback': playback_interruptions}.items()}
+    result = {name: stats(values) for name, values in {'speech_end_to_playback': delta('speech_end','playback_start'), 'asr': delta('asr_start','asr_end'), 'model': delta('model_start','model_end'), 'model_time_to_first_text': delta('model_request_start','model_first_text'), 'tts': delta('tts_start','tts_end'), 'speech_detection_to_stop': interruptions, 'speech_detection_to_stop_during_playback': playback_interruptions}.items()}
     if legacy:
         result['warning'] = 'Legacy events lack session IDs; summarize one original run per file.'
     return result

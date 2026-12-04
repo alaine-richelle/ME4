@@ -32,6 +32,20 @@ class CombinedSourceTests(unittest.TestCase):
             self.assertEqual(result, ('ok', []))
             self.assertEqual(compare.await_args.args[:2], ('the program', 'db'))
 
+    def test_separate_questions_are_dispatched_to_separate_sources(self):
+        document = ('Fact [E1].', ['[E1] local, page 1'])
+        web = ('Web results: External [E1].', ['[E1] Site — https://example.org'])
+        with patch('me4.agent.answer_question', new=AsyncMock(return_value=document)) as local, \
+             patch('me4.web.search_web', new=AsyncMock(return_value=web)) as external:
+            text, sources = asyncio.run(compare_document_and_web('private document question', 'db', web_question='public web question'))
+        self.assertEqual(local.await_args.args[0], 'private document question')
+        self.assertEqual(external.await_args.args[0], 'public web question')
+        self.assertIn('External [E2]', text); self.assertEqual(len(sources), 2)
+        with patch('me4.agent.compare_document_and_web', new=AsyncMock(return_value=('ok', []))) as compare:
+            asyncio.run(answer_question('compare documents for local question and web for public question', 'db'))
+        self.assertEqual(compare.await_args.args[0], 'local question')
+        self.assertEqual(compare.await_args.args[-1], 'public question')
+
     def test_document_branch_cannot_dispatch_nested_web_request(self):
         with patch('me4.web.search_web', new=AsyncMock()) as web:
             text, sources = asyncio.run(answer_question('search the web for details', '/missing-index', _documents_only=True))

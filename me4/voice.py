@@ -1,11 +1,13 @@
 """Continuous microphone capture, VAD, and cancellable answer playback."""
 import asyncio
+from array import array
 import base64
 from collections import deque
 from contextlib import AsyncExitStack
 import io
 import json
 import logging
+import math
 import os
 import re
 from pathlib import Path
@@ -126,6 +128,16 @@ def minimum_voiced_frames(required_onset):
     return max(value, required_onset)
 
 
+def silence_frames():
+    try:
+        milliseconds = int(os.getenv('ME4_VAD_SILENCE_MS', '600'))
+    except ValueError as exc:
+        raise ValueError('ME4_VAD_SILENCE_MS must be 300–1500 in 30 ms increments') from exc
+    if not 300 <= milliseconds <= 1500 or milliseconds % FRAME_MS:
+        raise ValueError('ME4_VAD_SILENCE_MS must be 300–1500 in 30 ms increments')
+    return milliseconds // FRAME_MS
+
+
 def wav_bytes(pcm):
     stream = io.BytesIO()
     with wave.open(stream, 'wb') as w:
@@ -149,6 +161,37 @@ def device(name):
     except ValueError:
         # sounddevice resolves a unique case-insensitive device name substring.
         return value
+
+
+def readiness_settings():
+    enabled = os.getenv('ME4_READY_BEEP', '1')
+    if enabled not in ('0', '1'):
+        raise ValueError('ME4_READY_BEEP must be 0 or 1')
+    try:
+        duration = int(os.getenv('ME4_READY_BEEP_MS', '150'))
+        guard = int(os.getenv('ME4_READY_BEEP_GUARD_MS', '150'))
+        volume = float(os.getenv('ME4_READY_BEEP_VOLUME', '0.12'))
+    except ValueError as exc:
+        raise ValueError('Invalid readiness beep configuration') from exc
+    if not 40 <= duration <= 500 or not 0 <= guard <= 1000 or not 0 < volume <= 0.5:
+        raise ValueError('Readiness beep duration, guard or volume is outside the allowed range')
+    return enabled == '1', duration, guard, volume
+
+
+def readiness_pcm(duration_ms, guard_ms, volume):
+    """A short 750 Hz cue, faded at both ends, followed by a silent guard."""
+    rate = 24000; count = rate * duration_ms // 1000; fade = min(rate // 100, count // 2)
+    samples = array('h', (int(32767 * volume * min(1, i / fade, (count - 1 - i) / fade) *
+                              math.sin(2 * math.pi * 750 * i / rate)) for i in range(count)))
+    samples.extend([0] * (rate * guard_ms // 1000))
+    if sys.byteorder != 'little': samples.byteswap()
+    return samples.tobytes()
+
+
+def play_readiness(sd, settings):
+    _, duration, guard, volume = settings
+    with sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE')) as output:
+        output.write(readiness_pcm(duration, guard, volume))
 
 
 def speech_subprocess_env(environment):
@@ -256,11 +299,14 @@ async def run(database):
     loop = asyncio.get_running_loop()
     queue = asyncio.Queue(maxsize=100)
     vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
+    ready_settings = readiness_settings()
+    capture_enabled = not ready_settings[0]
     asr_backend = os.getenv('ME4_ASR_BACKEND', 'file')
     if asr_backend not in ('file', 'realtime'):
         raise ValueError('ME4_ASR_BACKEND must be file or realtime')
     required_onset = onset_frames()
     minimum_voiced = minimum_voiced_frames(required_onset)
+    required_silence = silence_frames()
     try:
         request_budget = RequestBudget(int(os.getenv('ME4_MAX_ASR_REQUESTS', '20')))
         empty_guard = EmptyTranscriptGuard(int(os.getenv('ME4_MAX_EMPTY_TRANSCRIPTS', '3')))
@@ -297,6 +343,8 @@ async def run(database):
         print('No document index found. Greetings and local tools work; use me4 ingest ZIP to load documents.', flush=True)
 
     def callback(indata, frames, timing, status):
+        if not capture_enabled:
+            return
         if status:
             log.warning('Audio input status: %s', status)
             if asr_backend == 'realtime':
@@ -433,7 +481,8 @@ async def run(database):
                     if task_answer is None:
                         task_answer = external_answer
                 if task_answer is None:
-                    answer, citations = await answer_question(question, database, history=conversation.history())
+                    answer, citations = await answer_question(question, database, history=conversation.history(),
+                        on_model_event=lambda name: event(name, turn=turn_id))
                     conversation.add(question)
                 else:
                     answer, citations = task_answer, []
@@ -455,12 +504,21 @@ async def run(database):
 
         try:
             with sd.RawInputStream(samplerate=RATE, blocksize=FRAME, channels=1, dtype='int16', device=device('ME4_INPUT_DEVICE'), callback=callback):
+                if ready_settings[0]:
+                    try:
+                        await asyncio.to_thread(play_readiness, sd, ready_settings)
+                    except Exception as exc:
+                        log.warning('Readiness tone unavailable (%s); check the output device', type(exc).__name__)
+                        print('Readiness tone unavailable; check the speaker. Listening will still start.', flush=True)
+                capture_enabled = True
+                event('ready')
                 print('Listening. Press Ctrl-C to stop. Use headphones to reduce echo.', flush=True)
                 active, silence, frames, voiced = False, 0, [], 0
                 preroll = deque(maxlen=max(10, required_onset + 2))
                 pending_alerts = deque()
                 onset = 0
                 allow_confirmation = True
+                processing_interruption = None
                 while not stop_session.is_set():
                     pending_alerts.extend(session_timers.pop_due())
                     if pending_alerts and not active and onset == 0 and (turn is None or turn.done()):
@@ -486,14 +544,26 @@ async def run(database):
                         allow_confirmation = confirmation_allowed('confirm action', bool(turn and not turn.done()),
                                                                   time.monotonic() - last_playback_end)
                         if turn and not turn.done():
-                            during_playback = playback_active
-                            turn.cancel()
-                            try: await turn
-                            except asyncio.CancelledError: pass
-                            event('interruption_stopped', during_playback=during_playback)
+                            if playback_active:
+                                turn.cancel()
+                                try: await turn
+                                except asyncio.CancelledError: pass
+                                event('interruption_stopped', during_playback=True)
+                            else:
+                                processing_interruption = turn
                     if active:
                         frames.append(frame)
                         voiced += bool(speech)
+                        if processing_interruption is not None:
+                            if processing_interruption.done():
+                                processing_interruption = None
+                            elif playback_active or voiced >= minimum_voiced:
+                                during_playback = playback_active
+                                processing_interruption.cancel()
+                                try: await processing_interruption
+                                except asyncio.CancelledError: pass
+                                processing_interruption = None
+                                event('interruption_stopped', during_playback=during_playback)
                         if asr_backend == 'realtime' and streaming_task is None and voiced >= minimum_voiced:
                             if not rate_guard.reserve(time.monotonic()) or not request_budget.reserve():
                                 print('Transcription request limit reached; stopping. Check microphone noise and audio devices.', flush=True)
@@ -516,8 +586,9 @@ async def run(database):
                                 stop_session.set()
                                 break
                         silence = 0 if speech else silence + 1
-                        if silence >= 20 or len(frames) >= 1000:
+                        if silence >= required_silence or len(frames) >= 1000:
                             active = False
+                            processing_interruption = None
                             if voiced >= minimum_voiced:
                                 sequence += 1
                                 event('speech_end', turn=sequence)

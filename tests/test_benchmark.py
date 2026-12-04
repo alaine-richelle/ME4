@@ -27,3 +27,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result['speech_detection_to_stop_during_playback']['mean_ms'],20)
     def test_legacy_events_warn(self):
         self.assertIn('Legacy', benchmark_report([{'event':'speech_start','monotonic_ns':0}])['warning'])
+
+    def test_first_text_uses_provider_request_boundary(self):
+        events = [{'session':'a','turn':1,'event':'model_request_start','monotonic_ns':100_000_000},
+                  {'session':'a','turn':1,'event':'model_first_text','monotonic_ns':350_000_000}]
+        self.assertEqual(benchmark_report(events)['model_time_to_first_text']['mean_ms'], 250)
