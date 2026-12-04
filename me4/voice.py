@@ -372,6 +372,9 @@ async def run(database):
         loop.call_soon_threadsafe(put)
 
     async with AsyncExitStack() as stack:
+        from .noise import configured_filter
+        noise_filter = configured_filter()
+        if noise_filter is not None: stack.callback(noise_filter.close)
         sessions = []
         for kind in ('asr', 'tts'):
             params = StdioServerParameters(command=sys.executable, args=['-m', 'me4.speech_server', kind], env=speech_subprocess_env(os.environ))
@@ -545,6 +548,8 @@ async def run(database):
                         continue
                     if stop_session.is_set():
                         break
+                    if noise_filter is not None:
+                        frame = noise_filter.process(frame)
                     speech = vad.is_speech(frame, RATE)
                     if not active:
                         preroll.append(frame)

@@ -84,5 +84,17 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(pcm.count(b'\x02'), 10)
                 self.assertEqual(pcm.count(b'\x03'), 3)
 
+    async def test_filtered_frames_reach_vad_and_transcription(self):
+        class Filter:
+            closed = False
+            def process(self, frame): return bytes([2 if frame[0] == 8 else frame[0]]) + frame[1:]
+            def close(self): self.closed = True
+        audio_filter = Filter()
+        with patch('me4.noise.configured_filter', return_value=audio_filter):
+            recorded = await self.exercise(0.001, [8]*12 + [0]*20, True)
+        self.assertEqual(recorded[0].count(b'\x02'), 12)
+        self.assertNotIn(b'\x08', recorded[0])
+        self.assertTrue(audio_filter.closed)
+
     async def test_short_speech_below_threshold_is_not_submitted(self):
         self.assertEqual(await self.exercise(0.001, [1]*7 + [0]*20, False), [])
