@@ -13,6 +13,7 @@ class WebTests(unittest.TestCase):
         r = Responses()
         answer = asyncio.run(search_web('question', Obj(responses=r)))
         self.assertEqual(r.kwargs['tools'], [{'type':'web_search'}])
+        self.assertEqual(r.kwargs['tool_choice'], 'required')
         return answer
     def test_annotated_web_result(self):
         a = Obj(type='url_citation', url='https://example.org/a', title='Source', start_index=0, end_index=17)
