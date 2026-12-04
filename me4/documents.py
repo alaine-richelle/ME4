@@ -40,6 +40,9 @@ def read_units(name: str, data: bytes):
         rows = list(csv.reader(io.StringIO(data.decode('utf-8-sig'))))
         return [(f'rows {i+1}-{min(i+20, len(rows))}', '\n'.join(' | '.join(row) for row in rows[i:i+20])) for i in range(0, len(rows), 20)]
     if ext == '.pdf':
+        # Avoid passing arbitrary non-PDF bytes to parsers that log header bytes.
+        if b'%PDF-' not in data[:1024]:
+            raise ValueError('Invalid PDF header')
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(data))
         return [(f'page {i+1}', page.extract_text() or '') for i, page in enumerate(reader.pages)]
@@ -52,7 +55,16 @@ def read_units(name: str, data: bytes):
     if ext == '.pptx':
         from pptx import Presentation
         doc = Presentation(io.BytesIO(data))
-        return [(f'slide {i+1}', '\n'.join(shape.text for shape in slide.shapes if shape.has_text_frame)) for i, slide in enumerate(doc.slides)]
+        units = []
+        for i, slide in enumerate(doc.slides):
+            text = []
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    text.append(shape.text)
+                if shape.has_table:
+                    text.extend(' | '.join(cell.text for cell in row.cells) for row in shape.table.rows)
+            units.append((f'slide {i+1}', '\n'.join(text)))
+        return units
     if ext == '.xlsx':
         from openpyxl import load_workbook
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
