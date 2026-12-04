@@ -95,7 +95,7 @@ me4 ask 'What do the documents say about the project deadline and its owner?'
 me4 voice
 ```
 
-The first command checks the index and model using text. In voice mode, speak naturally and pause; the program prints the transcript, answer and source labels. Interrupt during playback to test barge-in, then ask a new question. Press Ctrl-C to stop. Test a question the archive cannot answer; the expected behavior is an explicit uncertainty statement. If the service fails, check the printed error, connectivity, key and model access. Unverified provider/audio paths may require fixes on the target device. For a simple real-world task, say “add milk to my list”, then “show my list”. The list is held only in memory for this voice session and disappears when it ends. To erase it, say “clear my list” followed by “confirm clear list”; any different request cancels confirmation. For a separate web lookup, say “search the web for ...” or run `me4 ask "search the web for ..."`. This sends the question to the provider, may cost extra, and displays source URLs. It does not combine web and document evidence. A synthetic Pi provider web-search request returned cited sources; real-world accuracy and availability still need evaluation. The agent does not control external services.
+The first command checks the index and model using text. In voice mode, speak naturally and pause; the program prints the transcript, answer and source labels. Interrupt during playback to test barge-in, then ask a new question. Press Ctrl-C to stop. Test a question the archive cannot answer; the expected behavior is an explicit uncertainty statement. If the service fails, check the printed error, connectivity, key and model access. Unverified provider/audio paths may require fixes on the target device. For a simple real-world task, say “add milk to my list”, then “show my list”. The list is held only in memory for this voice session and disappears when it ends. To erase it, say “clear my list” followed by “confirm clear list”; any different request cancels confirmation. For a separate web lookup, say “search the web for ...” or run `me4 ask "search the web for ..."`. This sends the question to the provider, may cost extra, and displays source URLs. For both sources, say “compare documents and web for ...” or run `me4 ask "compare documents and web for ..."`. The answer has separately cited document and web sections; it does not synthesize a conclusion across them. It makes two provider requests and may cost more; a failed or unsupported section is reported without hiding the other. Two initial Pi trials returned no citations because the document citation check rejected the answer and web search returned no usable citation; the document instruction was then clarified, and one separate Pi document question returned a validated citation; that check did not assess factual accuracy or verify the combined path. A prior synthetic Pi provider web-search request returned cited sources; real-world accuracy and availability still need evaluation. The agent does not control external services.
 
 ## 5. Benchmark on the target
 
@@ -138,7 +138,7 @@ export ME4_TTS_BACKEND=realtime
 export ME4_REALTIME_TTS_MODEL=gpt-realtime-2.1-mini
 ```
 
-The Pi passed one short synthetic Realtime MCP request with independent ASR verification. This adds a paid transcription per segment. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer, so its reliability remains unverified.
+The Pi passed one short synthetic Realtime MCP request with independent ASR verification. This adds a paid transcription per segment. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer; a later independently verified short standalone sample was heard in full. A complete Realtime voice conversation and interruption remain unverified.
 
 ## Cost-conscious Pi configuration
 
@@ -227,7 +227,28 @@ The launcher creates `me4_echo_source` and `me4_echo_sink`, routes both sides of
 
 Optional `ME4_ADDRESS_PHRASE='assistant'` in the trusted settings file requires the transcribed question to begin with “assistant”, for example “Assistant, what time is it?” A bare “stop”, “cancel”, or “quiet” remains accepted. This filter occurs **after paid transcription**, can mishear or reject intended questions, and does not stop background speech from cancelling playback before transcription. It does not identify speakers. Higher voice-detection thresholds can also miss short acknowledgments; tune them on the actual hardware and stop the session if it repeatedly triggers. Do not use this feature as a privacy or access-control mechanism.
 
+## Optional spoken spreadsheet commands
+
+For read-only spreadsheet questions, explicitly select an existing ZIP, XLSX member inside it, and worksheet in trusted configuration. For a single terminal session, replace these placeholders with the actual local archive and exact workbook and worksheet names:
+
+```sh
+export ME4_SHEET_ARCHIVE="$HOME/me4-voice-agent/data/reference/class-documents.zip"
+export ME4_SHEET_FILE='inventory.xlsx'
+export ME4_SHEET_NAME='Inventory'
+./run-voice.sh
+```
+
+The settings file can also contain these non-secret assignments; it takes precedence if it sets the same names. Ask, for example, “Spreadsheet lookup Price where Item equals Milk,” “Spreadsheet count Item,” or “Spreadsheet sum Price where Item equals Milk.” Use the actual column headers and values; matching is case-insensitive but otherwise exact. The command selects only the preconfigured workbook, reports cell references, rejects formulas without cached values, and refuses to read more than 20 matching cells aloud. Count means nonempty selected cells, not an estimate of all rows. Long cell values are refused. No spreadsheet code or instructions in cells are executed. Recalculate a copy in a spreadsheet application if a formula has no cached value. This limited syntax may be misrecognized by speech transcription; check the printed question and citations. Synthetic workbooks passed Pi tests; two microphone attempts stopped before the speaking cue, so real spoken accuracy is not established.
+
 ## Optional ViDoRe HR retrieval diagnostic
+
+To reproduce the later baseline-versus-mixtures development/test diagnostic using the two already fetched snapshots, run from the project directory:
+
+```sh
+.venv/bin/python -m benchmarks.compound_mixture data/benchmarks/vidore_hr_text.json data/benchmarks/vidore_cs_text.json
+```
+
+It indexes temporary copies, makes no provider requests, and prints development scores and separate test scores. The baseline was selected on the small development sample; the test samples are too small to establish general retrieval quality. Fetch the benchmark snapshots first using the commands below if they are absent. See [benchmarks/RESULTS.md](benchmarks/RESULTS.md) for dataset terms and the actual results.
 
 The upstream [ME4 RAG benchmark](https://github.com/airimonda/me4-rag-bench) evaluates page retrieval, grounded generation, full answers, and CRAG truthfulness. Its official workflow needs a four-endpoint HTTP adapter, dataset packs, and a separate OpenRouter judge key; this project does not yet provide that adapter. Do not send the OpenAI key to its OpenRouter-only proxy. ViDoRe V3 is CC BY 4.0 (Loison et al., [dataset](https://huggingface.co/datasets/vidore/vidore_v3_hr)); CRAG is CC BY-NC 4.0 and is limited to non-commercial use ([upstream terms](https://github.com/airimonda/me4-rag-bench/blob/main/datasets/LICENSES.md)). No CRAG data was downloaded for this diagnostic.
 
@@ -280,4 +301,4 @@ The Pi test returned the value and cell `H2`. Change `--operation` to `count` or
 
 ## Error analysis and unsupported actions
 
-See [ERROR_ANALYSIS.md](ERROR_ANALYSIS.md) for tested failures, causes, safe responses and recovery steps. Voice and text questions cannot download files or browse the Pi filesystem; ingest and spreadsheet commands operate only on local ZIP files explicitly selected by the terminal operator. Web-only search is separate from document answers. The program is not an operating-system sandbox.
+See [ERROR_ANALYSIS.md](ERROR_ANALYSIS.md) for tested failures, causes, safe responses and recovery steps. Voice and text questions cannot download files or browse the Pi filesystem; ingest and spreadsheet commands operate only on local ZIP files explicitly selected by the terminal operator. Explicit comparisons present document and web answers as separate sections. The program is not an operating-system sandbox.
