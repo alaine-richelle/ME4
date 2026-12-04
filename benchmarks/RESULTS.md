@@ -24,3 +24,9 @@ On the local Mac, `benchmarks.compound_eval` compared the original ranker agains
 | Computer Science | 18 | 55.74 / 52.49 | 52.96 / 49.78 |
 
 The experimental method improved the known demo example in one Pi provider test but regressed on both held-out samples. It is therefore disabled by default locally and on the Pi; `ME4_COMPOUND_RETRIEVAL=1` opts in for further evaluation. The initial public commit predates this regression result; this revision makes the safer opt-in change.
+
+## Development/test mixture diagnostic
+
+To examine whether keeping more baseline results helps, `python -m benchmarks.compound_mixture data/benchmarks/vidore_hr_text.json data/benchmarks/vidore_cs_text.json` compared five mixtures using the same public snapshots and eligible questions as above. Sorted questions were assigned alternately to development and test, and pooled development nDCG@8 selected the mixture; ties favor more baseline slots. The baseline used all eight slots; alternatives kept 0, 4, 6 or 7 baseline chunks before filling from clause results. No provider calls were made.
+
+Across 19 pooled development questions the baseline scored nDCG@8 **60.13** and Recall@8 **56.65**, higher nDCG than every tested mixture (the best mixture scored 58.83 / 54.02). The procedure therefore selected the baseline. On the separate nine-question HR test subset, baseline and selected system both scored **51.85 / 48.64**; on the nine-question Computer Science test subset, both scored **47.20 / 45.29**. These are small, previously inspected convenience samples; the test set only checks the selection procedure and cannot prove generalization. No improvement over the baseline was demonstrated, and the experimental interleaving remains opt-in.
