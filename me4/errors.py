@@ -27,6 +27,10 @@ class IncompleteProviderResponse(Exception):
     pass
 
 
+class NoiseFilterUnavailable(Exception):
+    pass
+
+
 class VoiceCommandModelUnavailable(Exception):
     pass
 
@@ -46,6 +50,8 @@ def user_error(exc):
         return 'The model response was cut off before it finished. Ask a narrower question or adjust the configured output limit, then try again.'
     if isinstance(exc, IncompleteProviderResponse):
         return 'The provider did not complete the response. Try rephrasing the question or check provider status.'
+    if isinstance(exc, NoiseFilterUnavailable):
+        return 'Local noise suppression is unavailable. Install libspeexdsp1 or set ME4_NOISE_FILTER=off; see SETUP.md.'
     if isinstance(exc, VoiceCommandModelUnavailable):
         return 'The local voice command model is unavailable. Check its optional dependencies, model directory and threshold in SETUP.md.'
     if code in ('context_length_exceeded', 'max_context_length_exceeded'):

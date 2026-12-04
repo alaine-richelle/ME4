@@ -3,6 +3,7 @@ import ctypes
 import ctypes.util
 import os
 import sys
+from .errors import NoiseFilterUnavailable
 
 
 class SpeexDenoiser:
@@ -12,7 +13,7 @@ class SpeexDenoiser:
             raise ValueError('ME4_NOISE_SUPPRESS_DB must be between -40 and -3')
         name = ctypes.util.find_library('speexdsp')
         if not name:
-            raise RuntimeError('SpeexDSP not found; install libspeexdsp1 or disable ME4_NOISE_FILTER')
+            raise NoiseFilterUnavailable() from None
         try:
             self.lib = ctypes.CDLL(name)
             self.lib.speex_preprocess_state_init.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -24,15 +25,15 @@ class SpeexDenoiser:
             self.lib.speex_preprocess_ctl.restype = ctypes.c_int
             self.state = self.lib.speex_preprocess_state_init(160, 16000)
         except (OSError, AttributeError) as exc:
-            raise RuntimeError('Unable to load SpeexDSP; check the installed library') from exc
+            raise NoiseFilterUnavailable() from exc
         if not self.state:
-            raise RuntimeError('Unable to initialize SpeexDSP noise suppression')
+            raise NoiseFilterUnavailable() from None
         # Denoising on; do not enable AGC, VAD, or echo suppression.
         try:
             for request, value in ((0, 1), (2, 0), (18, suppression_db)):
                 arg = ctypes.c_int(value)
                 if self.lib.speex_preprocess_ctl(self.state, request, ctypes.byref(arg)) != 0:
-                    raise RuntimeError('Unable to configure SpeexDSP noise suppression')
+                    raise NoiseFilterUnavailable() from None
         except BaseException:
             self.close()
             raise

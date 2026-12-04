@@ -4,6 +4,7 @@ import struct
 import unittest
 from unittest.mock import patch
 from me4.noise import SpeexDenoiser, configured_filter
+from me4.errors import NoiseFilterUnavailable, user_error
 
 
 class NoiseTests(unittest.TestCase):
@@ -15,7 +16,9 @@ class NoiseTests(unittest.TestCase):
                 with self.assertRaises(ValueError): configured_filter()
     def test_missing_library_fails_explicitly(self):
         with patch('ctypes.util.find_library', return_value=None):
-            with self.assertRaisesRegex(RuntimeError, 'SpeexDSP not found'): SpeexDenoiser()
+            with self.assertRaises(NoiseFilterUnavailable) as caught: SpeexDenoiser()
+        self.assertIn('libspeexdsp1', user_error(caught.exception))
+        self.assertIn('ME4_NOISE_FILTER=off', user_error(caught.exception))
     def test_native_frames_and_cleanup(self):
         import ctypes.util
         if not ctypes.util.find_library('speexdsp'): self.skipTest('SpeexDSP is not installed')
