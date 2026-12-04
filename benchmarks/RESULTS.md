@@ -13,3 +13,14 @@ A standalone evaluator is in `benchmarks/vidore_hr.py`. Commands and notes appea
 ## Computer Science retrieval sample
 
 The same text-only, non-official method was applied to [ViDoRe V3 Computer Science](https://huggingface.co/datasets/vidore/vidore_v3_computer_science), CC BY 4.0, Loison et al. The dataset revision reported was `d5cc75883d92e294f0c0fc2662551c9708a06ebc`; fetched 2026-12-03 03:34:31 UTC; downloaded JSON SHA-256 `6007343d55567dc2475b5c0d9f7f69182a0c2940e262b56a7270210d1578f0c7`. Converted endpoints are not pinned; preserve the snapshot. Of 1,360 pages, two had empty Markdown; 3,665 text chunks were indexed. For the first 20 English queries with positive qrels, mean nDCG@10 was **60.35/100** and Recall@10 **67.51/100**. No answer-model calls or judged accuracy were run on this dataset.
+
+## Held-out compound-query regression check (December 4)
+
+On the local Mac, `benchmarks.compound_eval` compared the original ranker against the experimental clause interleaving on English ViDoRe questions containing “and” followed by a question word. These questions are separate from the fictional demo files; they are small convenience samples, not official benchmark scores. Both systems were limited to eight chunks, then deduplicated to pages for nDCG@8 and Recall@8.
+
+| Dataset | Questions | Baseline nDCG@8 / Recall@8 | Experimental nDCG@8 / Recall@8 |
+|---|---:|---:|---:|
+| HR | 19 | 54.24 / 51.41 | 43.37 / 42.39 |
+| Computer Science | 18 | 55.74 / 52.49 | 52.96 / 49.78 |
+
+The experimental method improved the known demo example in one Pi provider test but regressed on both held-out samples. It is therefore disabled by default locally and on the Pi; `ME4_COMPOUND_RETRIEVAL=1` opts in for further evaluation. The initial public commit predates this regression result; this revision makes the safer opt-in change.

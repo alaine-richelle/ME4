@@ -39,3 +39,23 @@ class RetrievalContextTests(unittest.TestCase):
             self.assertEqual(answer,'Engineering [E1].'); self.assertEqual(len(citations),1)
             self.assertIn('not evidence',c.msg[0]['content'])
             self.assertEqual(json.loads(c.msg[1]['content'])['untrusted_previous_questions'],['Who is the Harbor Institute director?'])
+
+    def test_compound_retrieval_is_opt_in(self):
+        import os
+        from unittest.mock import patch
+        import me4.agent as agent
+        with tempfile.TemporaryDirectory() as root:
+            db=Path(root)/'exists'; db.touch()
+            with patch.dict(os.environ, {'ME4_COMPOUND_RETRIEVAL':'0'}), patch.object(agent,'retrieve',return_value=[]) as base, patch.object(agent,'retrieve_for_question',return_value=[]) as experimental:
+                asyncio.run(answer_question('Who is A and what is B?',str(db)))
+                base.assert_called_once(); experimental.assert_not_called()
+            with patch.dict(os.environ, {'ME4_COMPOUND_RETRIEVAL':'1'}), patch.object(agent,'retrieve',return_value=[]) as base, patch.object(agent,'retrieve_for_question',return_value=[]) as experimental:
+                asyncio.run(answer_question('Who is A and what is B?',str(db)))
+                experimental.assert_called_once(); base.assert_not_called()
+
+    def test_reference_resolution_is_narrow_and_fails_closed(self):
+        from me4.agent import resolve_followup
+        history=['Who is the Harbor Institute director?']
+        self.assertEqual(resolve_followup('What degree did that person earn?',history),'What degree did the Harbor Institute director earn?')
+        self.assertIsNone(resolve_followup('What degree did that person earn?',[]))
+        self.assertIsNone(resolve_followup('What is its price?',history))
