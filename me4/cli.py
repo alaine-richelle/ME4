@@ -24,6 +24,16 @@ def main():
     sheet.add_argument('archive'); sheet.add_argument('file'); sheet.add_argument('sheet'); sheet.add_argument('column')
     sheet.add_argument('--operation', choices=('lookup','count','sum'), default='lookup')
     sheet.add_argument('--match-column'); sheet.add_argument('--match-value')
+    upload = sub.add_parser('github-upload', help='Preview or explicitly create one reviewed text file on GitHub')
+    upload.add_argument('action', choices=('preview', 'upload'))
+    upload.add_argument('--source', required=True, help='Local text file, or ZIP when --member is used')
+    upload.add_argument('--member', help='Explicit text member inside the ZIP')
+    upload.add_argument('--repository', required=True, help='Exact OWNER/REPOSITORY')
+    upload.add_argument('--destination', required=True, help='New repository-relative text path')
+    upload.add_argument('--branch', required=True, help='Exact destination branch')
+    upload.add_argument('--show', action='store_true', help='Display selected content during preview')
+    upload.add_argument('--confirm', help='Confirmation digest produced by preview')
+    upload.add_argument('--confirm-disclosure', action='store_true', help='Confirm that disclosure to the selected repository is authorized')
     bench = sub.add_parser('benchmark', help='Summarize JSONL timing events')
     bench.add_argument('events')
     args = parser.parse_args()
@@ -41,6 +51,23 @@ def main():
             from .sheets import query_sheet
             result = query_sheet(args.archive,args.file,args.sheet,args.operation,args.column,args.match_column,args.match_value)
             print(json.dumps(result, indent=2, default=str, ensure_ascii=False))
+        elif args.command == 'github-upload':
+            from .github_upload import review, upload as create_github_file, UploadValidationError, UploadFailure
+            try:
+                reviewed, content = review(args.source, args.member, args.repository, args.destination, args.branch)
+                if args.action == 'preview':
+                    if args.show:
+                        # JSON escaping prevents terminal control sequences in untrusted files.
+                        print(json.dumps(content.decode('utf-8'), ensure_ascii=True))
+                    print(json.dumps(reviewed, indent=2))
+                    print('Review the exact content and repository visibility before using the confirmation digest.')
+                else:
+                    if args.show or not args.confirm_disclosure:
+                        raise UploadValidationError('Upload requires --confirm-disclosure; --show is only for preview')
+                    print(create_github_file(reviewed, content, args.confirm, os.getenv('GITHUB_TOKEN')))
+            except (UploadValidationError, UploadFailure) as exc:
+                print(str(exc), file=sys.stderr)
+                sys.exit(1)
         elif args.command == 'voice':
             from .voice import run
             asyncio.run(run(args.database))
