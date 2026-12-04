@@ -16,7 +16,9 @@ import wave
 
 from .agent import answer_question, ConversationContext
 from .tasks import SessionList
-from .errors import user_error, SpeechServiceError
+from .timers import SessionTimers
+from .home_assistant import HomeAssistant
+from .errors import user_error, SpeechServiceError, VoiceCommandModelUnavailable, MissingProviderCredential
 
 log = logging.getLogger(__name__)
 RATE = 16000
@@ -38,6 +40,17 @@ def onset_frames():
 
 def is_stop_command(text):
     return bool(re.fullmatch(r'\s*(?:stop|cancel|quiet)[\s.!?]*', text, re.I))
+
+
+def is_confirmation(text):
+    return bool(re.fullmatch(r'\s*(?:(?:please|can you|could you)\s+)?confirm action[\s.!?]*', text, re.I))
+
+
+def confirmation_allowed(text, during_prior_turn, since_playback):
+    """Do not treat playback echo or its immediate tail as confirmation."""
+    if not is_confirmation(text):
+        return True
+    return not during_prior_turn and since_playback >= 1.0
 
 
 def addressed_question(text, phrase):
@@ -138,6 +151,13 @@ def device(name):
         return value
 
 
+def speech_subprocess_env(environment):
+    """Pass the speech provider key, but not unrelated integration credentials."""
+    excluded = ('ME4_HA_', 'ME4_TWILIO_', 'TWILIO_')
+    return {key: value for key, value in environment.items()
+            if not key.startswith(excluded) and key not in ('GITHUB_TOKEN', 'GH_TOKEN')}
+
+
 def speech_parts(text):
     """Split a validated answer into bounded speech requests."""
     sentences = re.split(r'(?<=[.!?])\s+', text.strip())
@@ -232,7 +252,7 @@ async def run(database):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     if not os.getenv('OPENAI_API_KEY'):
-        raise ValueError('Set OPENAI_API_KEY before starting voice mode')
+        raise MissingProviderCredential()
     loop = asyncio.get_running_loop()
     queue = asyncio.Queue(maxsize=100)
     vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
@@ -251,15 +271,28 @@ async def run(database):
     audio_lost = asyncio.Event()
     playback = None
     playback_active = False
+    last_playback_end = 0.0
     turn = None
     streaming_task = None
     streaming_queue = None
     sequence = 0
     session_list = SessionList()
+    session_timers = SessionTimers()
+    home_assistant = HomeAssistant()
     conversation = ConversationContext()
     address_phrase = os.getenv('ME4_ADDRESS_PHRASE', '').strip()
     if len(address_phrase) > 80:
         raise ValueError('ME4_ADDRESS_PHRASE must be at most 80 characters')
+    vcm = None
+    vcm_directory = os.getenv('ME4_VCM_MODEL_DIR', '').strip()
+    if vcm_directory:
+        if asr_backend != 'file' or address_phrase.casefold() not in ('', 'assistant'):
+            raise ValueError('The optional voice command model requires file ASR and an empty or assistant address phrase')
+        try:
+            from .vcm import VoiceCommandModel
+            vcm = VoiceCommandModel(vcm_directory, float(os.getenv('ME4_VCM_THRESHOLD', '0.25')))
+        except Exception as exc:
+            raise VoiceCommandModelUnavailable() from exc
     if not Path(database).exists():
         print('No document index found. Greetings and local tools work; use me4 ingest ZIP to load documents.', flush=True)
 
@@ -281,17 +314,76 @@ async def run(database):
     async with AsyncExitStack() as stack:
         sessions = []
         for kind in ('asr', 'tts'):
-            params = StdioServerParameters(command=sys.executable, args=['-m', 'me4.speech_server', kind], env=dict(os.environ))
+            params = StdioServerParameters(command=sys.executable, args=['-m', 'me4.speech_server', kind], env=speech_subprocess_env(os.environ))
             reader, writer = await stack.enter_async_context(stdio_client(params))
             session = await stack.enter_async_context(ClientSession(reader, writer))
             await session.initialize()
             sessions.append(session)
         asr, tts = sessions
 
-        async def process(pcm, turn_id, streamed=None):
+        async def speak(answer, citations, turn_id=None):
+            nonlocal playback, playback_active, last_playback_end
+            if turn_id is not None: event('tts_start', turn=turn_id)
+            spoken = answer
+            for citation in citations:
+                label, source = citation.split(' ', 1)
+                spoken = spoken.replace(label, f' (source: {source})')
+            playback = sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
+            playback.start()
+            started = False
+            async def synthesize(part):
+                result = await tts.call_tool('synthesize', {'text': part})
+                if result.isError: raise SpeechServiceError('TTS')
+                return base64.b64decode(result.content[0].text, validate=True)
+            async def play(audio):
+                nonlocal started, playback_active
+                if not started:
+                    if turn_id is not None:
+                        event('tts_end', turn=turn_id)
+                        event('playback_start', turn=turn_id)
+                    started = True; playback_active = True
+                await write_audio(playback, audio)
+            await play_segments(speech_parts(spoken), synthesize, play)
+            playback.stop(); playback.close(); playback = None
+            playback_active = False
+            last_playback_end = time.monotonic()
+            if turn_id is not None: event('playback_end', turn=turn_id)
+
+        def abort_playback():
+            nonlocal playback, playback_active, last_playback_end
+            if playback is not None:
+                playback.abort(); playback.close(); playback = None
+                last_playback_end = time.monotonic()
+            playback_active = False
+
+        async def announce(message):
+            try:
+                print('Session alert:', message, flush=True)
+                await speak(message, [])
+            except asyncio.CancelledError:
+                abort_playback()
+                raise
+            except Exception as exc:
+                abort_playback()
+                log.error('Session alert failed (%s)', type(exc).__name__)
+                print('The alert could not be spoken. Check the speaker, network and speech service.', flush=True)
+
+        async def process(pcm, turn_id, streamed=None, allow_confirmation=True):
             nonlocal playback, playback_active
             try:
-                if streamed is None:
+                local_command = None
+                if vcm is not None and streamed is None:
+                    try:
+                        local_command = await asyncio.to_thread(vcm.recognize, pcm)
+                    except Exception as exc:
+                        raise VoiceCommandModelUnavailable() from exc
+                if local_command == 'ME4_STOP':
+                    print('Stopped.', flush=True)
+                    return
+                if local_command == 'ME4_TIME':
+                    question = ('assistant ' if address_phrase else '') + 'what time is it?'
+                    print('Local voice command recognized: time.', flush=True)
+                elif streamed is None:
                     if not rate_guard.reserve(time.monotonic()):
                         print('Too many transcription requests in 30 seconds; stopping. Check microphone noise and audio devices.', flush=True)
                         stop_session.set()
@@ -305,7 +397,8 @@ async def run(database):
                     question = result.content[0].text.strip()
                 else:
                     question = await streamed
-                event('asr_end', turn=turn_id)
+                if local_command is None:
+                    event('asr_end', turn=turn_id)
                 if empty_guard.record(question):
                     print('Repeated empty transcriptions; stopping. Check microphone noise and audio devices.', flush=True)
                     stop_session.set()
@@ -324,13 +417,21 @@ async def run(database):
                 if is_stop_command(question):
                     print('Stopped.', flush=True)
                     return
+                if not allow_confirmation and is_confirmation(question):
+                    print('Wait until the agent finishes speaking, then repeat confirm action.', flush=True)
+                    return
                 print('You:', question, flush=True)
                 event('model_start', turn=turn_id)
+                external_answer = await home_assistant.handle(question)
                 if re.fullmatch(r'\s*(?:clear|reset) conversation[\s.!?]*', question, re.I):
                     conversation.clear()
                     task_answer = 'Conversation context cleared.'
                 else:
                     task_answer = session_list.handle(question)
+                    if task_answer is None:
+                        task_answer = session_timers.handle(question)
+                    if task_answer is None:
+                        task_answer = external_answer
                 if task_answer is None:
                     answer, citations = await answer_question(question, database, history=conversation.history())
                     conversation.add(question)
@@ -338,43 +439,14 @@ async def run(database):
                     answer, citations = task_answer, []
                 event('model_end', turn=turn_id)
                 print('Agent:', answer, *citations, sep='\n', flush=True)
-                event('tts_start', turn=turn_id)
-                spoken = answer
-                for citation in citations:
-                    label, source = citation.split(' ', 1)
-                    spoken = spoken.replace(label, f' (source: {source})')
-                playback = sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
-                playback.start()
-                started = False
-                async def synthesize(part):
-                    result = await tts.call_tool('synthesize', {'text': part})
-                    if result.isError: raise SpeechServiceError('TTS')
-                    return base64.b64decode(result.content[0].text, validate=True)
-
-                async def play(audio):
-                    nonlocal started, playback_active
-                    if not started:
-                        event('tts_end', turn=turn_id)
-                        event('playback_start', turn=turn_id)
-                        started = True
-                        playback_active = True
-                    # Short writes leave the event loop available for capture.
-                    await write_audio(playback, audio)
-                await play_segments(speech_parts(spoken), synthesize, play)
-                playback.stop(); playback.close(); playback = None
-                playback_active = False
-                event('playback_end', turn=turn_id)
+                await speak(answer, citations, turn_id)
             except asyncio.CancelledError:
-                if playback is not None:
-                    playback.abort(); playback.close(); playback = None
-                playback_active = False
+                abort_playback()
                 event('cancelled', turn=turn_id)
                 raise
             except Exception as exc:
                 log.error('Turn failed (%s); check device, connectivity and provider configuration', type(exc).__name__)
-                if playback is not None:
-                    playback.abort(); playback.close(); playback = None
-                playback_active = False
+                abort_playback()
                 print(user_error(exc), flush=True)
             finally:
                 if request_budget.exhausted and not stop_session.is_set():
@@ -386,8 +458,13 @@ async def run(database):
                 print('Listening. Press Ctrl-C to stop. Use headphones to reduce echo.', flush=True)
                 active, silence, frames, voiced = False, 0, [], 0
                 preroll = deque(maxlen=max(10, required_onset + 2))
+                pending_alerts = deque()
                 onset = 0
+                allow_confirmation = True
                 while not stop_session.is_set():
+                    pending_alerts.extend(session_timers.pop_due())
+                    if pending_alerts and not active and onset == 0 and (turn is None or turn.done()):
+                        turn = asyncio.create_task(announce(pending_alerts.popleft()))
                     if audio_lost.is_set():
                         print('Audio input lost frames; stopping streaming transcription. Check the microphone and system load.', flush=True)
                         stop_session.set()
@@ -406,6 +483,8 @@ async def run(database):
                         active = True; silence = 0; frames = list(preroll)[:-1]; voiced = onset - 1
                         preroll.clear(); onset = 0
                         event('speech_start')
+                        allow_confirmation = confirmation_allowed('confirm action', bool(turn and not turn.done()),
+                                                                  time.monotonic() - last_playback_end)
                         if turn and not turn.done():
                             during_playback = playback_active
                             turn.cancel()
@@ -449,7 +528,7 @@ async def run(database):
                                         print('Streaming audio backlog exceeded its limit; stopping. Check the connection.', flush=True)
                                         stop_session.set()
                                         break
-                                turn = asyncio.create_task(process(b''.join(frames), sequence, streaming_task))
+                                turn = asyncio.create_task(process(b''.join(frames), sequence, streaming_task, allow_confirmation))
                                 streaming_task = None; streaming_queue = None
                             elif streaming_task is not None:
                                 streaming_task.cancel()

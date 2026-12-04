@@ -67,6 +67,22 @@ class StopCommandTests(unittest.TestCase):
         self.assertTrue(is_stop_command(' cancel '))
         self.assertFalse(is_stop_command('What is the next stop?'))
 
+    def test_action_confirmation_is_not_accepted_during_or_immediately_after_playback(self):
+        from me4.voice import confirmation_allowed
+        self.assertFalse(confirmation_allowed('confirm action', True, 5))
+        self.assertFalse(confirmation_allowed('please confirm action', True, 5))
+        self.assertFalse(confirmation_allowed('confirm action', False, 0.5))
+        self.assertTrue(confirmation_allowed('confirm action', False, 1.1))
+        self.assertTrue(confirmation_allowed('what time is it', True, 0))
+
+    def test_speech_subprocess_does_not_receive_external_service_secrets(self):
+        from me4.voice import speech_subprocess_env
+        env = {'OPENAI_API_KEY': 'speech-placeholder', 'ME4_HA_TOKEN': 'ha-placeholder',
+               'TWILIO_API_KEY_SECRET': 'phone-placeholder', 'ME4_TWILIO_TO': '+12025550102',
+               'GITHUB_TOKEN': 'git-placeholder', 'PATH': '/bin'}
+        filtered = speech_subprocess_env(env)
+        self.assertEqual(filtered, {'OPENAI_API_KEY': 'speech-placeholder', 'PATH': '/bin'})
+
 class RequestBudgetTests(unittest.TestCase):
     def test_limit_counts_reserved_even_if_later_cancelled(self):
         from me4.voice import RequestBudget
