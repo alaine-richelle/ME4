@@ -11,6 +11,12 @@ from unittest.mock import patch
 
 class VoiceFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_request_limit_ends_session_after_last_greeting(self):
+        await self.check_request_limit('file')
+
+    async def test_streaming_pre_roll_and_request_limit(self):
+        await self.check_request_limit('realtime')
+
+    async def check_request_limit(self, backend):
         try:
             import mcp, mcp.client.stdio, sounddevice, webrtcvad
         except ImportError as exc:
@@ -41,20 +47,24 @@ class VoiceFlowTests(unittest.IsolatedAsyncioTestCase):
             async def initialize(self): pass
             async def call_tool(self, name, args):
                 calls.append(name)
-                value='Hello.' if name == 'transcribe' else base64.b64encode(b'\0\0').decode()
+                value='Hello.' if name in ('transcribe', 'stream_finish') else base64.b64encode(b'\0\0').decode()
                 return SimpleNamespace(isError=False,content=[SimpleNamespace(text=value)])
         @asynccontextmanager
         async def stdio(params):
             yield object(), object()
-        settings={'OPENAI_API_KEY':'test-placeholder','ME4_MAX_ASR_REQUESTS':'1','ME4_MIN_VOICED_FRAMES':'12'}
+        settings={'OPENAI_API_KEY':'test-placeholder','ME4_MAX_ASR_REQUESTS':'1','ME4_MIN_VOICED_FRAMES':'12', 'ME4_ASR_BACKEND':backend}
         out=io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,settings), \
              patch.object(mcp,'ClientSession',Session), patch.object(mcp.client.stdio,'stdio_client',stdio), \
              patch.object(sounddevice,'RawInputStream',Input), patch.object(sounddevice,'RawOutputStream',Output), \
              patch.object(webrtcvad,'Vad',VAD), redirect_stdout(out):
             await asyncio.wait_for(run(os.path.join(tmp,'missing.db')), timeout=3)
-        self.assertEqual(calls.count('transcribe'), 1)
-        self.assertTrue(all(name == 'synthesize' for name in calls[1:]))
+        self.assertEqual(calls.count('transcribe'), 1 if backend == 'file' else 0)
+        if backend == 'realtime':
+            self.assertEqual(calls.count('stream_open'), 1)
+            self.assertEqual(calls.count('stream_finish'), 1)
+            self.assertGreater(calls.count('stream_append'), 0)
+            self.assertEqual(calls.count('stream_cancel'), 1)
         self.assertGreater(calls.count('synthesize'), 0)
         self.assertIn('Transcription request limit reached; stopping',out.getvalue())
         self.assertIn('Hello. How can I help?',out.getvalue())

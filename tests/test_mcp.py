@@ -18,5 +18,8 @@ class MCPTests(unittest.TestCase):
                     reader, writer = await stack.enter_async_context(stdio_client(StdioServerParameters(command=sys.executable, args=['-m','me4.speech_server',kind], env=env)))
                     session = await stack.enter_async_context(ClientSession(reader, writer))
                     await session.initialize()
-                    self.assertIn(expected, [tool.name for tool in (await session.list_tools()).tools])
+                    advertised = [tool.name for tool in (await session.list_tools()).tools]
+                    self.assertIn(expected, advertised)
+                    if kind == 'asr':
+                        self.assertTrue({'stream_open', 'stream_append', 'stream_finish', 'stream_cancel'}.issubset(advertised))
         asyncio.run(check())

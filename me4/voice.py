@@ -194,6 +194,38 @@ async def play_segments(parts, synthesize, play):
             await asyncio.gather(pending, return_exceptions=True)
 
 
+async def stream_transcription(asr, audio_queue, stream_id):
+    """Send bounded batches while recording, then return the committed transcript."""
+    async def call(name, arguments):
+        result = await asr.call_tool(name, arguments)
+        if result.isError:
+            raise SpeechServiceError('ASR')
+        return result.content[0].text
+    try:
+        await call('stream_open', {'stream_id': stream_id})
+        frames = []
+        while True:
+            frame = await audio_queue.get()
+            if frame is None or len(frames) == 4:
+                if frame is not None:
+                    frames.append(frame)
+                if frames:
+                    await call('stream_append', {'stream_id': stream_id,
+                        'pcm_base64': base64.b64encode(b''.join(frames)).decode('ascii')})
+                    frames = []
+                if frame is None:
+                    break
+            else:
+                frames.append(frame)
+        return (await call('stream_finish', {'stream_id': stream_id})).strip()
+    finally:
+        try:
+            async with asyncio.timeout(3):
+                await asr.call_tool('stream_cancel', {'stream_id': stream_id})
+        except Exception:
+            log.warning('Unable to close streaming transcription session')
+
+
 async def run(database):
     import sounddevice as sd
     import webrtcvad
@@ -204,6 +236,9 @@ async def run(database):
     loop = asyncio.get_running_loop()
     queue = asyncio.Queue(maxsize=100)
     vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
+    asr_backend = os.getenv('ME4_ASR_BACKEND', 'file')
+    if asr_backend not in ('file', 'realtime'):
+        raise ValueError('ME4_ASR_BACKEND must be file or realtime')
     required_onset = onset_frames()
     minimum_voiced = minimum_voiced_frames(required_onset)
     try:
@@ -213,9 +248,12 @@ async def run(database):
     except ValueError as exc:
         raise ValueError('ASR and empty-transcript limits must be zero or positive integers') from exc
     stop_session = asyncio.Event()
+    audio_lost = asyncio.Event()
     playback = None
     playback_active = False
     turn = None
+    streaming_task = None
+    streaming_queue = None
     sequence = 0
     session_list = SessionList()
     conversation = ConversationContext()
@@ -228,11 +266,15 @@ async def run(database):
     def callback(indata, frames, timing, status):
         if status:
             log.warning('Audio input status: %s', status)
+            if asr_backend == 'realtime':
+                loop.call_soon_threadsafe(audio_lost.set)
         data = bytes(indata)
         def put():
             if queue.full():
                 queue.get_nowait()
                 log.warning('Audio input queue overflow; dropped a frame')
+                if asr_backend == 'realtime':
+                    audio_lost.set()
             queue.put_nowait(data)
         loop.call_soon_threadsafe(put)
 
@@ -246,20 +288,23 @@ async def run(database):
             sessions.append(session)
         asr, tts = sessions
 
-        async def process(pcm, turn_id):
+        async def process(pcm, turn_id, streamed=None):
             nonlocal playback, playback_active
             try:
-                if not rate_guard.reserve(time.monotonic()):
-                    print('Too many transcription requests in 30 seconds; stopping. Check microphone noise and audio devices.', flush=True)
-                    stop_session.set()
-                    return
-                if not request_budget.reserve():
-                    stop_session.set()
-                    return
-                event('asr_start', turn=turn_id)
-                result = await asr.call_tool('transcribe', {'wav_base64': base64.b64encode(wav_bytes(pcm)).decode()})
-                if result.isError: raise SpeechServiceError('ASR')
-                question = result.content[0].text.strip()
+                if streamed is None:
+                    if not rate_guard.reserve(time.monotonic()):
+                        print('Too many transcription requests in 30 seconds; stopping. Check microphone noise and audio devices.', flush=True)
+                        stop_session.set()
+                        return
+                    if not request_budget.reserve():
+                        stop_session.set()
+                        return
+                    event('asr_start', turn=turn_id)
+                    result = await asr.call_tool('transcribe', {'wav_base64': base64.b64encode(wav_bytes(pcm)).decode()})
+                    if result.isError: raise SpeechServiceError('ASR')
+                    question = result.content[0].text.strip()
+                else:
+                    question = await streamed
                 event('asr_end', turn=turn_id)
                 if empty_guard.record(question):
                     print('Repeated empty transcriptions; stopping. Check microphone noise and audio devices.', flush=True)
@@ -343,6 +388,10 @@ async def run(database):
                 preroll = deque(maxlen=max(10, required_onset + 2))
                 onset = 0
                 while not stop_session.is_set():
+                    if audio_lost.is_set():
+                        print('Audio input lost frames; stopping streaming transcription. Check the microphone and system load.', flush=True)
+                        stop_session.set()
+                        break
                     try:
                         frame = await asyncio.wait_for(queue.get(), timeout=0.25)
                     except TimeoutError:
@@ -363,8 +412,25 @@ async def run(database):
                             try: await turn
                             except asyncio.CancelledError: pass
                             event('interruption_stopped', during_playback=during_playback)
+                        if asr_backend == 'realtime':
+                            if not rate_guard.reserve(time.monotonic()) or not request_budget.reserve():
+                                print('Transcription request limit reached; stopping. Check microphone noise and audio devices.', flush=True)
+                                stop_session.set()
+                                break
+                            streaming_queue = asyncio.Queue(maxsize=333)
+                            streaming_task = asyncio.create_task(stream_transcription(asr, streaming_queue, uuid.uuid4().hex))
+                            event('asr_start', turn=sequence + 1)
+                            for previous in frames:
+                                streaming_queue.put_nowait(previous)
                     if active:
                         frames.append(frame)
+                        if streaming_queue is not None:
+                            try:
+                                streaming_queue.put_nowait(frame)
+                            except asyncio.QueueFull:
+                                print('Streaming audio backlog exceeded its limit; stopping. Check the connection.', flush=True)
+                                stop_session.set()
+                                break
                         voiced += bool(speech)
                         silence = 0 if speech else silence + 1
                         if silence >= 20 or len(frames) >= 1000:
@@ -372,8 +438,26 @@ async def run(database):
                             if voiced >= minimum_voiced:
                                 sequence += 1
                                 event('speech_end', turn=sequence)
-                                turn = asyncio.create_task(process(b''.join(frames), sequence))
+                                if streaming_queue is not None:
+                                    try:
+                                        streaming_queue.put_nowait(None)
+                                    except asyncio.QueueFull:
+                                        print('Streaming audio backlog exceeded its limit; stopping. Check the connection.', flush=True)
+                                        stop_session.set()
+                                        break
+                                turn = asyncio.create_task(process(b''.join(frames), sequence, streaming_task))
+                                streaming_task = None; streaming_queue = None
+                            elif streaming_task is not None:
+                                streaming_task.cancel()
+                                await asyncio.gather(streaming_task, return_exceptions=True)
+                                streaming_task = None; streaming_queue = None
+                                if request_budget.exhausted:
+                                    print('Transcription request limit reached; stopping.', flush=True)
+                                    stop_session.set()
         finally:
+            if streaming_task is not None:
+                streaming_task.cancel()
+                await asyncio.gather(streaming_task, return_exceptions=True)
             if turn and not turn.done():
                 turn.cancel()
                 try: await turn

@@ -1,7 +1,9 @@
 """A local MCP stdio server for one OpenAI speech service."""
 import base64
+import asyncio
 import io
 import os
+import re
 import sys
 from mcp.server.fastmcp import FastMCP
 from openai import AsyncOpenAI
@@ -9,10 +11,78 @@ from openai import AsyncOpenAI
 kind = sys.argv[1] if len(sys.argv) > 1 else ''
 if kind not in ('asr', 'tts'):
     raise SystemExit('Usage: python -m me4.speech_server asr|tts')
-mcp = FastMCP('ME4 ' + kind.upper())
+mcp = FastMCP('ME4 ' + kind.upper(), log_level=os.getenv('ME4_MCP_LOG_LEVEL', 'WARNING').upper())
 client = AsyncOpenAI(timeout=45, max_retries=1)
 
 if kind == 'asr':
+    streams = {}
+
+    async def close_stream(stream_id):
+        session = streams.pop(stream_id, None)
+        if session is not None:
+            await session.close()
+
+    async def expire_stream(stream_id, session):
+        await asyncio.sleep(75)
+        if streams.get(stream_id) is session:
+            await close_stream(stream_id)
+
+    @mcp.tool()
+    async def stream_open(stream_id: str) -> str:
+        """Open one bounded manual-turn transcription session."""
+        from .realtime_asr import RealtimeTranscription
+        if not re.fullmatch(r'[0-9a-f]{32}', stream_id) or streams:
+            raise ValueError('Invalid or already active transcription session')
+        session = RealtimeTranscription(client, os.getenv('ME4_REALTIME_ASR_MODEL', 'gpt-transcribe'))
+        streams[stream_id] = session
+        asyncio.create_task(expire_stream(stream_id, session))
+        try:
+            await session.open()
+        except asyncio.CancelledError:
+            await close_stream(stream_id)
+            raise
+        except Exception:
+            await close_stream(stream_id)
+            raise RuntimeError('Unable to open Realtime transcription; check network and model access') from None
+        return 'ready'
+
+    @mcp.tool()
+    async def stream_append(stream_id: str, pcm_base64: str) -> str:
+        """Append 16 kHz mono PCM16; audio is not stored or logged."""
+        session = streams.get(stream_id)
+        if session is None:
+            raise ValueError('Transcription session is not active')
+        if len(pcm_base64) > 42_668:
+            raise ValueError('Audio chunk exceeds size limit')
+        pcm = base64.b64decode(pcm_base64, validate=True)
+        if len(pcm) > 32_000:
+            raise ValueError('Audio chunk exceeds size limit')
+        try:
+            await session.append(pcm)
+        except Exception:
+            raise RuntimeError('Unable to send streaming audio; check connection and audio format') from None
+        return 'accepted'
+
+    @mcp.tool()
+    async def stream_finish(stream_id: str) -> str:
+        """Commit one turn and return only its matching final transcript."""
+        session = streams.get(stream_id)
+        if session is None:
+            raise ValueError('Transcription session is not active')
+        try:
+            try:
+                return await session.finish()
+            except Exception:
+                raise RuntimeError('Unable to finish Realtime transcription; check network and model access') from None
+        finally:
+            await close_stream(stream_id)
+
+    @mcp.tool()
+    async def stream_cancel(stream_id: str) -> str:
+        """Discard any active turn and close its provider connection."""
+        await close_stream(stream_id)
+        return 'closed'
+
     @mcp.tool()
     async def transcribe(wav_base64: str) -> str:
         """Transcribe a base64-encoded mono WAV recording."""
