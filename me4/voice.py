@@ -412,26 +412,30 @@ async def run(database):
                             try: await turn
                             except asyncio.CancelledError: pass
                             event('interruption_stopped', during_playback=during_playback)
-                        if asr_backend == 'realtime':
+                    if active:
+                        frames.append(frame)
+                        voiced += bool(speech)
+                        if asr_backend == 'realtime' and streaming_task is None and voiced >= minimum_voiced:
                             if not rate_guard.reserve(time.monotonic()) or not request_budget.reserve():
                                 print('Transcription request limit reached; stopping. Check microphone noise and audio devices.', flush=True)
                                 stop_session.set()
                                 break
                             streaming_queue = asyncio.Queue(maxsize=333)
+                            if len(frames) >= streaming_queue.maxsize:
+                                print('Streaming audio backlog exceeded its limit; stopping. Check microphone noise.', flush=True)
+                                stop_session.set()
+                                break
                             streaming_task = asyncio.create_task(stream_transcription(asr, streaming_queue, uuid.uuid4().hex))
                             event('asr_start', turn=sequence + 1)
                             for previous in frames:
                                 streaming_queue.put_nowait(previous)
-                    if active:
-                        frames.append(frame)
-                        if streaming_queue is not None:
+                        elif streaming_queue is not None:
                             try:
                                 streaming_queue.put_nowait(frame)
                             except asyncio.QueueFull:
                                 print('Streaming audio backlog exceeded its limit; stopping. Check the connection.', flush=True)
                                 stop_session.set()
                                 break
-                        voiced += bool(speech)
                         silence = 0 if speech else silence + 1
                         if silence >= 20 or len(frames) >= 1000:
                             active = False
