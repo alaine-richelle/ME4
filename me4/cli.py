@@ -7,6 +7,7 @@ import statistics
 import sys
 from pathlib import Path
 from .documents import ingest
+from .errors import user_error
 
 
 def main():
@@ -52,7 +53,7 @@ def main():
     except KeyboardInterrupt:
         print('\nStopped.', file=sys.stderr)
     except Exception as exc:
-        logging.error('%s: %s', type(exc).__name__, exc)
+        logging.error('%s', user_error(exc))
         sys.exit(1)
 
 

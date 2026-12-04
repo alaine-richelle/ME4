@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import stat
 import zipfile
 from .documents import MAX_FILE, check_office_container
+from .errors import MissingCachedFormula
 
 
 def query_sheet(archive, member, sheet, operation, column, match_column=None, match_value=None):
@@ -41,12 +42,12 @@ def query_sheet(archive, member, sheet, operation, column, match_column=None, ma
         for row_no,(vr,fr) in enumerate(zip(value_rows,formula_rows),2):
             if match is not None:
                 if fr[match].data_type == 'f' and vr[match].value is None:
-                    raise ValueError(f'Missing cached formula value at {get_column_letter(match+1)}{row_no}; recalculate the workbook first')
+                    raise MissingCachedFormula(f'{get_column_letter(match+1)}{row_no}')
                 match_cell = vr[match].value
                 if str('' if match_cell is None else match_cell).strip().casefold()!=match_value.strip().casefold(): continue
             cell=vr[target]; reference=f'{get_column_letter(target+1)}{row_no}'
             if fr[target].data_type == 'f' and cell.value is None:
-                raise ValueError(f'Missing cached formula value at {reference}; recalculate the workbook first')
+                raise MissingCachedFormula(reference)
             if cell.value is None: continue
             selected.append({'cell':reference,'value':cell.value})
         if operation=='lookup':

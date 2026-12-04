@@ -22,3 +22,11 @@ class WebTests(unittest.TestCase):
         a = Obj(type='url_citation', url='file:///secret', title='bad', start_index=0, end_index=4)
         text, sources = self.run_search([a])
         self.assertIn('could not find', text); self.assertEqual(sources, [])
+
+    def test_uncited_extra_web_part_fails_closed(self):
+        class Responses:
+            async def create(self,**kwargs):
+                a=Obj(type='url_citation',url='https://example.org',title='Source',start_index=0,end_index=5)
+                return Obj(output=[Obj(type='message',content=[Obj(type='output_text',text='Fact.',annotations=[a]),Obj(type='output_text',text='Another unsupported fact.',annotations=[])])])
+        answer,sources=asyncio.run(search_web('question',Obj(responses=Responses())))
+        self.assertIn('lacked valid citations',answer); self.assertEqual(sources,[])

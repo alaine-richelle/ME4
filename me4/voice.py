@@ -16,6 +16,7 @@ import wave
 
 from .agent import answer_question, ConversationContext
 from .tasks import SessionList
+from .errors import user_error, SpeechServiceError
 
 log = logging.getLogger(__name__)
 RATE = 16000
@@ -241,7 +242,7 @@ async def run(database):
                     return
                 event('asr_start', turn=turn_id)
                 result = await asr.call_tool('transcribe', {'wav_base64': base64.b64encode(wav_bytes(pcm)).decode()})
-                if result.isError: raise RuntimeError('ASR MCP service failed')
+                if result.isError: raise SpeechServiceError('ASR')
                 question = result.content[0].text.strip()
                 event('asr_end', turn=turn_id)
                 if empty_guard.record(question):
@@ -276,7 +277,7 @@ async def run(database):
                 started = False
                 async def synthesize(part):
                     result = await tts.call_tool('synthesize', {'text': part})
-                    if result.isError: raise RuntimeError('TTS MCP service failed')
+                    if result.isError: raise SpeechServiceError('TTS')
                     return base64.b64decode(result.content[0].text, validate=True)
 
                 async def play(audio):
@@ -303,7 +304,7 @@ async def run(database):
                 if playback is not None:
                     playback.abort(); playback.close(); playback = None
                 playback_active = False
-                print('The request failed. Check configuration, connectivity and logs.', flush=True)
+                print(user_error(exc), flush=True)
             finally:
                 if request_budget.exhausted and not stop_session.is_set():
                     print('Transcription request limit reached; stopping. Restart the session to continue.', flush=True)

@@ -138,7 +138,7 @@ export ME4_TTS_BACKEND=realtime
 export ME4_REALTIME_TTS_MODEL=gpt-realtime-2.1-mini
 ```
 
-The Pi passed one short synthetic Realtime MCP request with independent ASR verification. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer, so its reliability remains unverified.
+The Pi passed one short synthetic Realtime MCP request with independent ASR verification. This adds a paid transcription per segment. Each audio segment is buffered until both its provider transcript and an independent paid ASR transcription match the requested words; numeric or pronunciation differences can make this check reject valid speech. A mismatch stops that answer with an error rather than automatically switching providers. Set `ME4_TTS_BACKEND=speech` to explicitly use the legacy endpoint. The default Speech backend passed one live spoken document answer and interruption trial. In one live Realtime trial the user heard an incomplete answer, so its reliability remains unverified.
 
 ## Cost-conscious Pi configuration
 
@@ -212,7 +212,7 @@ To fetch a fresh snapshot with the optional Parquet environment, use the same `f
 
 ## Session context and deterministic spreadsheet commands
 
-Voice sessions keep at most two previous user questions in memory to help resolve references. Prior answers and citations are not retained, prior questions are treated as untrusted context, and every answer must cite the current retrieved excerpts. Say “clear conversation” to clear this context. Compound questions joined with “and who/what/how/when/where/why/which” are retrieved in parts; it does not handle every grammar or guarantee answer coverage.
+Voice sessions keep at most two previous user questions in memory to help resolve references. Prior answers and citations are not retained, prior questions are treated as untrusted context, and every answer must cite the current retrieved excerpts. Follow-up reference resolution is deliberately narrow: it can replace “that person,” “he,” or “she” after an explicit previous “who is ...” question; otherwise it asks for clarification. An initial provider check gave the wrong degree, while one check after tightening the rewrite passed. Say “clear conversation” to clear this context. Experimental compound-question splitting can be enabled with `ME4_COMPOUND_RETRIEVAL=1`, but is off by default because held-out retrieval scores regressed; it handles only explicit question-word clauses.
 
 For a deterministic, read-only spreadsheet lookup on the Pi, run:
 
@@ -221,3 +221,7 @@ For a deterministic, read-only spreadsheet lookup on the Pi, run:
 ```
 
 The Pi test returned the value and cell `H2`. Change `--operation` to `count` or `sum` for nonempty selected cells; each contributing cell is listed. Filters use exact case-insensitive matches. Headers must be unique in row 1, sums require numbers, and a selected formula without a cached value causes an explicit error. This is a terminal tool, not a voice tool, and does not recalculate formulas. Large outputs can list many cells.
+
+## Error analysis and unsupported actions
+
+See [ERROR_ANALYSIS.md](ERROR_ANALYSIS.md) for tested failures, causes, safe responses and recovery steps. Voice and text questions cannot download files or browse the Pi filesystem; ingest and spreadsheet commands operate only on local ZIP files explicitly selected by the terminal operator. Web-only search is separate from document answers. The program is not an operating-system sandbox.

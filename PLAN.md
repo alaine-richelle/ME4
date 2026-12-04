@@ -91,7 +91,7 @@ The original three-frame onset repeatedly triggered ASR and cancelled turns duri
 4. [ ] Speech: integrate supported streaming ASR and lower-latency output while preserving pre-roll, cancellation and validated evidence; measure on Pi and document fallback and provider limits.
 5. [ ] Add deterministic spreadsheet row lookups and aggregates, precise cell citations and explicit handling for missing formula caches, with failure tests and untrusted archive safeguards.
 6. [ ] Verify Realtime speech migration and transcript/waveform limitations; use actual provider tests and user playback tests if available, preserve truthful fallbacks.
-7. [ ] Review all intended public files and Git history for secrets, exclude PROMPT.md and all environment/credential files, include a safe AGENTS.md, check GitHub destination and account, and create/push an initial commit only when the destination is safely verified. Preserve all existing work.
+7. [x] Reviewed and pushed initial commit dec2224 to the verified public destination; it includes sanitized AGENTS.md and excludes PROMPT.md, environment/credential files and data. Subsequent fixes are reviewed separately.
 
 ### Progress on requested improvements
 - Compound question clauses are retrieved separately and interleaved; a held-out synthetic test and one real Pi/provider demo question passed. Broader held-out benchmark/regression evaluation remains open.
@@ -99,3 +99,20 @@ The original three-frame onset repeatedly triggered ASR and cancelled turns duri
 - A read-only terminal spreadsheet lookup/count/sum tool returns cell references and fails on missing formula caches. Synthetic tests passed and the Pi returned the expected demo cell. Voice integration and general formulas are not implemented.
 - Realtime TTS now requires independent waveform transcription as well as matching the provider transcript. One synthetic Pi/provider request passed; this adds cost and delay, can reject correct speech, and is not a proof of audio content. Live migration remains unverified; legacy backend remains default.
 - A live test attempt had repeated microphone triggers before a question and was stopped at the four-request cap. No new successful live echo, backchannel or interruption verification is claimed. Live streaming ASR and lower-latency validated PCM are not implemented.
+
+### Held-out retrieval and publication status
+The original and clause-interleaving retrievers were compared on held-out ViDoRe compound questions on the local Mac: HR n=19, baseline nDCG@8 54.24 / recall 51.41 versus experimental 43.37 / 42.39; Computer Science n=18, baseline 55.74 / 52.49 versus experimental 52.96 / 49.78. These are small convenience samples. The experimental retriever is now opt-in locally and on the Pi because of the regression; one demo question improved with it enabled.
+
+Created public `alaine-richelle/ME4` and pushed reviewed root commit `dec2224`; it includes a sanitized `AGENTS.md` and excludes PROMPT.md, environment files, credentials and data. GitHub no-reply author identity was used. The held-out test and opt-in correction occurred after the initial commit, so they remain uncommitted and unpushed in accordance with the request to push only the reviewed initial commit. At that time the initial public commit still enabled experimental retrieval by default; the following authorized correction changes it to opt-in.
+
+A second live Pi follow-up attempt had repeated microphone transcriptions and the participant reported no clear answer; the session was stopped. No new successful backchannel or echo verification is claimed. Pi/provider tests of the spreadsheet lookup, one compound example and one Realtime-plus-independent-ASR synthetic sample passed. Streaming microphone ASR, low-latency validated PCM, reliable echo/backchannel handling, spreadsheet voice integration and verified Realtime migration remain unfinished.
+
+A Pi/provider follow-up initially gave a wrong cited degree despite relevant evidence. The local and Pi working trees now narrowly rewrite person references after an explicit prior “who is” question and ask for clarification on unresolved references. One subsequent Pi text-mode check passed; the live spoken attempt produced no clear answer. Broader follow-up accuracy and physical audio behavior remain unverified. The public initial commit predates this safety fix, the experimental-retrieval opt-in and held-out results; they are included in the subsequent authorized changes.
+
+## Error analysis and capability boundaries
+1. [x] Added offline tests for unsupported actions, missing index, unsafe ZIP, uncached formula, provider-error sanitization and missing/unknown citations; existing tests cover ingestion and grounding boundaries. No deliberate real provider failures were induced.
+2. [x] Added explicit download/filesystem refusals, sanitized error messages and sentence-level citation-label checks for document and web answers. Label checks cannot prove factual support and can reject valid formatting.
+3. [x] Added ERROR_ANALYSIS.md and updated user-facing guidance. The Pi passed 55 offline tests, explicitly refused sample download/folder requests, and passed one real cited curriculum check and one insufficient-evidence check. Provider error classes were simulated; no live failure was induced.
+4. [ ] Review each exact staged change for secrets, public destination and unrelated data; make focused commits and push non-forced to the authorized repository only after verification.
+
+**Error-analysis Pi checks:** 55 tests passed. Offline Pi CLI requests to download a file and list a folder returned explicit limitations. Two short real provider checks passed for a cited curriculum answer and an unanswerable question. Exception mapping, uncited sentence handling and web missing-citation behavior were tested with simulated failures; citations are not proof of entailment. No real invalid-key, quota-exhaustion or full acoustic retry was induced.

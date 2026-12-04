@@ -37,4 +37,9 @@ async def search_web(question, client=None):
             parts.append(text)
     if not citations or not parts:
         return 'I could not find a reliable web answer with source citations.', []
-    return 'Web results: ' + '\n'.join(parts), citations
+    from .agent import validate_answer
+    text = '\n'.join(parts)
+    checked = validate_answer(text, citations)
+    if checked != text:
+        return 'I could not provide a reliable web answer because some claims lacked valid citations.', []
+    return 'Web results: ' + text, citations
