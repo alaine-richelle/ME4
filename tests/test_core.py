@@ -53,7 +53,7 @@ class CoreTests(unittest.TestCase):
                 self.evidence = data['untrusted_document_excerpts']
                 async def stream():
                     for piece in ('Friday [E1]; ', 'Ada [E2].'):
-                        yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=piece))])
+                        yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=piece), finish_reason='stop' if piece.endswith('Ada [E2].') else None)])
                 return stream()
         c = Completions(); client = SimpleNamespace(chat=SimpleNamespace(completions=c))
         answer, cites = asyncio.run(answer_question('comet', self.db, client))
@@ -88,7 +88,7 @@ class CoreTests(unittest.TestCase):
         class Completions:
             async def create(self, **kwargs):
                 self.assert_stream = kwargs['stream']
-                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='Friday [E1].'))])
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='Friday [E1].'), finish_reason='stop')])
         c = Completions()
         with patch.dict(os.environ, {'ME4_MODEL_STREAM': '0'}):
             answer, citations = asyncio.run(answer_question('comet', self.db, SimpleNamespace(chat=SimpleNamespace(completions=c))))

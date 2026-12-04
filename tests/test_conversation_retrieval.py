@@ -32,7 +32,7 @@ class RetrievalContextTests(unittest.TestCase):
             class Completions:
                 async def create(self, **kwargs):
                     self.msg=kwargs['messages']
-                    async def stream(): yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content='Engineering [E1].'))])
+                    async def stream(): yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content='Engineering [E1].'), finish_reason='stop')])
                     return stream()
             c=Completions(); client=SimpleNamespace(chat=SimpleNamespace(completions=c))
             answer,citations=asyncio.run(answer_question('What degree did that person earn?',str(db),client,history=['Who is the Harbor Institute director?']))
