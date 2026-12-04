@@ -40,6 +40,19 @@ def is_stop_command(text):
     return bool(re.fullmatch(r'\s*(?:stop|cancel|quiet)[\s.!?]*', text, re.I))
 
 
+def addressed_question(text, phrase):
+    """Optionally require an address at the beginning of a transcript."""
+    phrase = phrase.strip()
+    if not phrase:
+        return text
+    words = phrase.split()
+    pattern = r'^\s*' + r'\s+'.join(map(re.escape, words)) + r'(?=$|[\s,.:!?-])'
+    match = re.match(pattern, text, re.I)
+    if not match:
+        return None
+    return text[match.end():].lstrip(' ,.:!?-')
+
+
 class RequestBudget:
     """Limit billable transcription calls, including calls later cancelled."""
     def __init__(self, maximum):
@@ -206,6 +219,9 @@ async def run(database):
     sequence = 0
     session_list = SessionList()
     conversation = ConversationContext()
+    address_phrase = os.getenv('ME4_ADDRESS_PHRASE', '').strip()
+    if len(address_phrase) > 80:
+        raise ValueError('ME4_ADDRESS_PHRASE must be at most 80 characters')
     if not Path(database).exists():
         print('No document index found. Greetings and local tools work; use me4 ingest ZIP to load documents.', flush=True)
 
@@ -250,10 +266,20 @@ async def run(database):
                     stop_session.set()
                     return
                 if not question: return
-                print('You:', question, flush=True)
                 if is_stop_command(question):
                     print('Stopped.', flush=True)
                     return
+                question = addressed_question(question, address_phrase)
+                if question is None:
+                    print('Speech ignored: address phrase not detected.', flush=True)
+                    return
+                if not question:
+                    print('Address detected; please include a question.', flush=True)
+                    return
+                if is_stop_command(question):
+                    print('Stopped.', flush=True)
+                    return
+                print('You:', question, flush=True)
                 event('model_start', turn=turn_id)
                 if re.fullmatch(r'\s*(?:clear|reset) conversation[\s.!?]*', question, re.I):
                     conversation.clear()

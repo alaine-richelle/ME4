@@ -13,4 +13,9 @@ if [ -r "$config_dir/settings.env" ]; then
     . "$config_dir/settings.env"
 fi
 set +a
+if [ "${ME4_AEC_ACTIVE:-0}" = 1 ]; then
+    # Both ends must use the same echo-cancel filter; physical-device overrides
+    # from settings.env would otherwise bypass it.
+    export ME4_INPUT_DEVICE=me4_echo_source ME4_OUTPUT_DEVICE=me4_echo_sink
+fi
 exec .venv/bin/me4 "$@" voice
