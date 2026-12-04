@@ -50,6 +50,17 @@ class SegmentTests(unittest.IsolatedAsyncioTestCase):
             await play_segments(['one'], synthesize, play)
 
 class OnsetConfigTests(unittest.TestCase):
+    def test_preroll_is_configurable_and_preserves_onset(self):
+        import os
+        from unittest.mock import patch
+        from me4.voice import preroll_frames
+        with patch.dict(os.environ, {}, clear=True): self.assertEqual(preroll_frames(8), 10)
+        with patch.dict(os.environ, {'ME4_VAD_PREROLL_MS':'600'}): self.assertEqual(preroll_frames(8), 20)
+        with patch.dict(os.environ, {'ME4_VAD_PREROLL_MS':'300'}): self.assertEqual(preroll_frames(15), 17)
+        for value in ('299', '301', '1530', 'invalid'):
+            with patch.dict(os.environ, {'ME4_VAD_PREROLL_MS':value}):
+                with self.assertRaises(ValueError): preroll_frames(8)
+
     def test_silence_window_is_bounded_and_aligned(self):
         from me4.voice import silence_frames
         from unittest.mock import patch

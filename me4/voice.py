@@ -128,6 +128,17 @@ def minimum_voiced_frames(required_onset):
     return max(value, required_onset)
 
 
+def preroll_frames(required_onset):
+    """Keep a bounded audio history before VAD accepts an onset."""
+    try:
+        milliseconds = int(os.getenv('ME4_VAD_PREROLL_MS', '300'))
+    except ValueError as exc:
+        raise ValueError('ME4_VAD_PREROLL_MS must be 300–1500 in 30 ms increments') from exc
+    if not 300 <= milliseconds <= 1500 or milliseconds % FRAME_MS:
+        raise ValueError('ME4_VAD_PREROLL_MS must be 300–1500 in 30 ms increments')
+    return max(milliseconds // FRAME_MS, required_onset + 2)
+
+
 def silence_frames():
     try:
         milliseconds = int(os.getenv('ME4_VAD_SILENCE_MS', '600'))
@@ -307,6 +318,7 @@ async def run(database):
     required_onset = onset_frames()
     minimum_voiced = minimum_voiced_frames(required_onset)
     required_silence = silence_frames()
+    required_preroll = preroll_frames(required_onset)
     try:
         request_budget = RequestBudget(int(os.getenv('ME4_MAX_ASR_REQUESTS', '20')))
         empty_guard = EmptyTranscriptGuard(int(os.getenv('ME4_MAX_EMPTY_TRANSCRIPTS', '3')))
@@ -514,7 +526,7 @@ async def run(database):
                 event('ready')
                 print('Listening. Press Ctrl-C to stop. Use headphones to reduce echo.', flush=True)
                 active, silence, frames, voiced = False, 0, [], 0
-                preroll = deque(maxlen=max(10, required_onset + 2))
+                preroll = deque(maxlen=required_preroll)
                 pending_alerts = deque()
                 onset = 0
                 allow_confirmation = True

@@ -1,0 +1,88 @@
+"""Exercise utterance boundaries with synthetic frames, never real audio."""
+import asyncio
+import base64
+import io
+import os
+import tempfile
+import unittest
+import wave
+from contextlib import asynccontextmanager, redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
+    async def exercise(self, delay, speech, expected):
+        try:
+            import mcp, mcp.client.stdio, sounddevice, webrtcvad
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        from me4.voice import run
+        loop = asyncio.get_running_loop()
+        captured = []
+        class VAD:
+            def __init__(self, mode): pass
+            def is_speech(self, frame, rate): return frame[0] in (1, 2, 3)
+        class Input:
+            def __init__(self, **kwargs): self.callback = kwargs['callback']
+            def __enter__(self):
+                # Frames while the cue plays must not reach recognition.
+                for _ in range(12): self.callback(bytes([9]) + bytes(959), 480, None, None)
+                def send():
+                    for value in speech:
+                        self.callback(bytes([value]) + bytes(959), 480, None, None)
+                loop.call_later(delay, send)
+                return self
+            def __exit__(self, *args): pass
+        class Output:
+            def __init__(self, **kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def start(self): pass
+            def write(self, data): pass
+            def stop(self): pass
+            def close(self): pass
+            def abort(self): pass
+        class Session:
+            def __init__(self, *args): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def initialize(self): pass
+            async def call_tool(self, name, args):
+                if name == 'transcribe':
+                    with wave.open(io.BytesIO(base64.b64decode(args['wav_base64']))) as wav:
+                        captured.append(wav.readframes(wav.getnframes()))
+                    value = 'Hello.'
+                else:
+                    value = base64.b64encode(b'\0\0').decode()
+                return SimpleNamespace(isError=False, content=[SimpleNamespace(text=value)])
+        @asynccontextmanager
+        async def stdio(params): yield object(), object()
+        settings = {'OPENAI_API_KEY':'test-placeholder', 'ME4_READY_BEEP':'1', 'ME4_ASR_BACKEND':'file',
+                    'ME4_MAX_ASR_REQUESTS':'1', 'ME4_VCM_MODEL_DIR':'', 'ME4_VAD_ONSET_FRAMES':'8',
+                    'ME4_MIN_VOICED_FRAMES':'12', 'ME4_VAD_SILENCE_MS':'600', 'ME4_VAD_PREROLL_MS':'600'}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, settings), \
+             patch.object(mcp, 'ClientSession', Session), patch.object(mcp.client.stdio, 'stdio_client', stdio), \
+             patch.object(sounddevice, 'RawInputStream', Input), patch.object(sounddevice, 'RawOutputStream', Output), \
+             patch.object(webrtcvad, 'Vad', VAD), redirect_stdout(io.StringIO()):
+            if expected:
+                await asyncio.wait_for(run(os.path.join(tmp, 'missing.db')), 3)
+            else:
+                with self.assertRaises(TimeoutError): await asyncio.wait_for(run(os.path.join(tmp, 'missing.db')), 0.6)
+        return captured
+
+    async def test_immediate_and_delayed_speech_preserve_onset_pause_and_ending(self):
+        for delay in (0.001, 0.2):
+            with self.subTest(delay=delay):
+                # A 450 ms pause stays within the 600 ms end-of-speech window.
+                recorded = await self.exercise(delay, [4]*10 + [1]*12 + [0]*15 + [2]*10 + [3]*3 + [0]*20, True)
+                self.assertEqual(len(recorded), 1)
+                pcm = recorded[0]
+                self.assertNotIn(b'\x09', pcm)
+                self.assertEqual(pcm.count(b'\x04'), 10)
+                self.assertEqual(pcm.count(b'\x01'), 12)
+                self.assertEqual(pcm.count(b'\x02'), 10)
+                self.assertEqual(pcm.count(b'\x03'), 3)
+
+    async def test_short_speech_below_threshold_is_not_submitted(self):
+        self.assertEqual(await self.exercise(0.001, [1]*7 + [0]*20, False), [])
