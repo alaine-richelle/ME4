@@ -86,6 +86,8 @@ In trusted settings, `ME4_READY_BEEP=0` disables the cue. `ME4_READY_BEEP_MS` ac
 
 `ME4_VAD_SILENCE_MS` sets the end-of-speech pause in 30 ms increments from 300 to 1500 (default 600). Longer pauses tolerate hesitations but delay answers. While a request is processing, a new onset must reach the minimum voiced duration before it cancels that request; speech onset during playback still interrupts immediately. These settings do not reliably distinguish room speech or echo from the user.
 
+**If speech repeatedly interrupts processing:** In a six-second quiet-room Pi check with a fan present, VAD mode 2 marked 196 of 200 frames as speech; the USB adapter had automatic gain enabled. Temporarily lowering capture gain reduced signal level but still produced speech-like runs, and a spoken document attempt still failed. This does not prove the fan is the only cause or that changing gain fixes the problem. Check microphone placement and system input levels, try a quieter location or a different microphone, and compare normal speech with silence. Keep a way to interrupt playback; aggressive detection settings can miss real speech. The opt-in `ME4_BENCHMARK_FILE` records timing events and, for speech end and interruption, counts of 30 ms voiced/captured frames. It does not store audio or transcripts, but timing patterns can still reveal activity, so keep the file private and delete it when finished.
+
 ## 3. Ingest an evaluation ZIP
 
 ```sh
