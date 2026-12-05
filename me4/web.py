@@ -7,8 +7,8 @@ async def search_web(question, client=None):
     if client is None:
         if not os.getenv('OPENAI_API_KEY'):
             raise MissingProviderCredential()
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(timeout=60, max_retries=1)
+        from .provider_budget import make_client
+        client = make_client(timeout=60)
     response = await client.responses.create(
         model=os.getenv('ME4_WEB_MODEL', 'gpt-4o-mini'),
         tools=[{'type': 'web_search'}],

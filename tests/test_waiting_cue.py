@@ -10,7 +10,7 @@ class WaitingCueTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(waiting_cue_settings(), (False, 2.0, 'Please wait patiently, my friend.'))
         for env in ({'ME4_WAIT_CUE':'bad'}, {'ME4_WAIT_CUE_DELAY':'nan'},
-                    {'ME4_WAIT_CUE_DELAY':'0.1'}, {'ME4_WAIT_CUE_TEXT':'\n'}):
+                    {'ME4_WAIT_CUE_DELAY':'-0.1'}, {'ME4_WAIT_CUE_TEXT':'\n'}):
             with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
                 with self.assertRaises(ValueError): waiting_cue_settings()
 

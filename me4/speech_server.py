@@ -6,13 +6,13 @@ import os
 import re
 import sys
 from mcp.server.fastmcp import FastMCP
-from openai import AsyncOpenAI
+from .provider_budget import make_client, budget_enabled
 
 kind = sys.argv[1] if len(sys.argv) > 1 else ''
 if kind not in ('asr', 'tts'):
     raise SystemExit('Usage: python -m me4.speech_server asr|tts')
 mcp = FastMCP('ME4 ' + kind.upper(), log_level=os.getenv('ME4_MCP_LOG_LEVEL', 'WARNING').upper())
-client = AsyncOpenAI(timeout=45, max_retries=1)
+client = make_client(timeout=45)
 
 if kind == 'asr':
     streams = {}
@@ -30,6 +30,8 @@ if kind == 'asr':
     @mcp.tool()
     async def stream_open(stream_id: str) -> str:
         """Open one bounded manual-turn transcription session."""
+        if budget_enabled():
+            raise RuntimeError('Realtime ASR is unavailable with the strict HTTP request budget')
         from .realtime_asr import RealtimeTranscription
         if not re.fullmatch(r'[0-9a-f]{32}', stream_id) or streams:
             raise ValueError('Invalid or already active transcription session')
@@ -102,14 +104,18 @@ else:
         backend = os.getenv('ME4_TTS_BACKEND', 'speech')
         voice = os.getenv('ME4_TTS_VOICE', 'coral')
         if backend == 'realtime':
+            if budget_enabled(): raise RuntimeError('Realtime TTS is unavailable with the strict HTTP request budget')
             from .realtime_tts import synthesize_realtime, verify_waveform
             pcm = await synthesize_realtime(client, text, os.getenv('ME4_REALTIME_TTS_MODEL', 'gpt-realtime-2.1-mini'), voice)
             await verify_waveform(client, pcm, text, os.getenv('ME4_ASR_MODEL', 'gpt-transcribe'))
+        elif backend == 'espeak':
+            from .local_tts import synthesize_local
+            pcm = await synthesize_local(text)
         elif backend == 'speech':
             result = await client.audio.speech.create(model=os.getenv('ME4_TTS_MODEL', 'gpt-4o-mini-tts'), voice=voice, input=text, response_format='pcm')
             pcm = result.content
         else:
-            raise ValueError('ME4_TTS_BACKEND must be speech or realtime')
+            raise ValueError('ME4_TTS_BACKEND must be speech, realtime or espeak')
         return base64.b64encode(pcm).decode('ascii')
 
 if __name__ == '__main__':

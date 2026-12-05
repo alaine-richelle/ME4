@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 
 class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
-    async def exercise(self, delay, speech, expected, transcript="Hello.", synthesized=None):
+    async def exercise(self, delay, speech, expected, transcript="Hello.", synthesized=None, transcription_delay=0):
         try:
             import mcp, mcp.client.stdio, sounddevice, webrtcvad
         except ImportError as exc:
@@ -50,6 +50,7 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
             async def initialize(self): pass
             async def call_tool(self, name, args):
                 if name == 'transcribe':
+                    if transcription_delay: await asyncio.sleep(transcription_delay)
                     with wave.open(io.BytesIO(base64.b64decode(args['wav_base64']))) as wav:
                         captured.append(wav.readframes(wav.getnframes()))
                     value = transcript
@@ -108,6 +109,19 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
                                 transcript='When is the review?', synthesized=spoken)
         self.assertEqual(spoken[0], 'Please wait patiently, my friend.')
         self.assertIn('synthetic.pdf', spoken[1])
+
+    async def test_cue_starts_only_after_transcription_finishes(self):
+        events = []
+        async def answer(*args, **kwargs):
+            await asyncio.sleep(0.2)
+            return ('Answer [E1].', ['[E1] synthetic.txt, text'])
+        with patch.dict(os.environ, {'ME4_WAIT_CUE':'1', 'ME4_WAIT_CUE_DELAY':'0'}), \
+             patch('me4.voice.event', side_effect=lambda name, **fields: events.append(name)), \
+             patch('me4.voice.answer_question', side_effect=answer):
+            await self.exercise(0.001, [1]*12 + [0]*20, True, transcript='Review?',
+                                transcription_delay=0.2)
+        self.assertLess(events.index('speech_end'), events.index('waiting_cue_playback_start'))
+        self.assertLess(events.index('asr_end'), events.index('waiting_cue_playback_start'))
 
     async def test_change_request_prompts_for_new_question(self):
         spoken = []

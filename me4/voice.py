@@ -239,9 +239,9 @@ def waiting_cue_settings():
     try:
         delay = float(os.getenv('ME4_WAIT_CUE_DELAY', '2'))
     except ValueError as exc:
-        raise ValueError('ME4_WAIT_CUE_DELAY must be 0.5–10 seconds') from exc
-    if not 0.5 <= delay <= 10:
-        raise ValueError('ME4_WAIT_CUE_DELAY must be 0.5–10 seconds')
+        raise ValueError('ME4_WAIT_CUE_DELAY must be 0–10 seconds') from exc
+    if not 0 <= delay <= 10:
+        raise ValueError('ME4_WAIT_CUE_DELAY must be 0–10 seconds')
     text = os.getenv('ME4_WAIT_CUE_TEXT', 'Please wait patiently, my friend.').strip()
     if not text or len(text) > 160 or any(ord(c) < 32 for c in text):
         raise ValueError('ME4_WAIT_CUE_TEXT must be 1–160 printable characters')
@@ -539,6 +539,12 @@ async def run(database):
 
         async def process(pcm, turn_id, streamed=None, allow_confirmation=True):
             nonlocal playback, playback_active
+            cue_started = False
+            async def turn_cue():
+                nonlocal cue_started
+                if not cue_started:
+                    cue_started = True
+                    await waiting_cue(turn_id)
             try:
                 local_command = None
                 if vcm is not None and streamed is None:
@@ -609,7 +615,7 @@ async def run(database):
                     request = answer_question(question, database, history=conversation.history(),
                         on_model_event=lambda name: event(name, turn=turn_id))
                     if wait_enabled:
-                        answer, citations = await await_with_waiting_cue(request, lambda: waiting_cue(turn_id), wait_delay)
+                        answer, citations = await await_with_waiting_cue(request, turn_cue, wait_delay)
                     else:
                         answer, citations = await request
                     conversation.add(question)
@@ -627,6 +633,10 @@ async def run(database):
                 abort_playback()
                 print(user_error(exc), flush=True)
             finally:
+                from .provider_budget import budget_exhausted
+                if budget_exhausted() and not stop_session.is_set():
+                    print('Provider request budget reached; stopping.', flush=True)
+                    stop_session.set()
                 if request_budget.exhausted and not stop_session.is_set():
                     print('Transcription request limit reached; stopping. Restart the session to continue.', flush=True)
                     stop_session.set()

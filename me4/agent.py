@@ -139,8 +139,8 @@ async def answer_question(question, database, client=None, history=None, *, _doc
     if client is None:
         if not os.getenv('OPENAI_API_KEY'):
             raise MissingProviderCredential()
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(timeout=45, max_retries=1)
+        from .provider_budget import make_client
+        client = make_client(timeout=45)
     # Buffer the entire streamed response: no unvalidated claim reaches TTS.
     streaming = os.getenv('ME4_MODEL_STREAM', '1') == '1'
     if on_model_event is not None: on_model_event('model_request_start')
