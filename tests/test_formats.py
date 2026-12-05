@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from me4.documents import ingest, retrieve
+from me4.documents import ingest, retrieve, read_units
 
 class FormatTests(unittest.TestCase):
     def test_image_only_pdf_and_malformed_files_reported(self):
@@ -29,6 +29,64 @@ class FormatTests(unittest.TestCase):
             self.assertIn('unreadable', report['broken.pdf'])
             self.assertEqual(report['unknown.xyz'], 'unsupported')
             self.assertEqual([row['file'] for row in retrieve(db, 'Mercury')], ['text.txt'])
+
+    def test_partial_pdf_keeps_page_numbers_and_reports_textless_page(self):
+        try:
+            from reportlab.pdfgen import canvas
+            from PIL import Image
+            import pypdf
+        except ImportError as exc:
+            self.skipTest(f'Optional image/PDF dependency unavailable: {exc}')
+        with tempfile.TemporaryDirectory() as root:
+            pdf = io.BytesIO(); c = canvas.Canvas(pdf)
+            c.drawString(30, 700, 'Mercury launch Friday'); c.showPage()
+            c.drawInlineImage(Image.new('RGB', (20, 20), 'white'), 20, 20, width=100, height=100); c.showPage()
+            c.drawString(30, 700, 'Saturn review Tuesday'); c.save()
+            archive = Path(root)/'docs.zip'; db = str(Path(root)/'index.db')
+            with zipfile.ZipFile(archive, 'w') as z: z.writestr('ordered.pdf', pdf.getvalue())
+            status = ingest(str(archive), db)[0]['status']
+            self.assertIn('page 2', status); self.assertIn('OCR may be required', status)
+            self.assertEqual(retrieve(db, 'Mercury')[0]['location'], 'page 1')
+            self.assertEqual(retrieve(db, 'Saturn')[0]['location'], 'page 3')
+
+    def test_pdf_page_exception_does_not_discard_other_pages(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        try:
+            import pypdf
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        class Page:
+            def __init__(self, text): self.text = text
+            def extract_text(self):
+                if self.text is None: raise ValueError('private parser detail')
+                return self.text
+        with patch('pypdf.PdfReader', return_value=SimpleNamespace(pages=[Page('first'), Page(None), Page('last')])):
+            units = read_units('test.pdf', b'%PDF- synthetic')
+        self.assertEqual(units, [('page 1','first'), ('page 2 (extraction failed)',''), ('page 3','last')])
+
+    def test_docx_preserves_table_order(self):
+        try:
+            from docx import Document
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        d = Document(); d.add_paragraph('Before table')
+        t = d.add_table(rows=1, cols=1); t.cell(0,0).text = 'Middle table'
+        d.add_paragraph('After table'); out = io.BytesIO(); d.save(out)
+        text = read_units('test.docx', out.getvalue())[0][1]
+        self.assertLess(text.index('Before table'), text.index('Middle table'))
+        self.assertLess(text.index('Middle table'), text.index('After table'))
+
+    def test_csv_later_rows_keep_headers_and_locations(self):
+        lines = ['Item,Price'] + [f'Product{i},{i}' for i in range(1, 25)]
+        units = read_units('test.csv', '\n'.join(lines).encode())
+        self.assertEqual(units[1][0], 'header row 1, rows 22-25')
+        self.assertIn('Header: Item | Price', units[1][1])
+        self.assertIn('Row 25: Product24 | 24', units[1][1])
+        wide = ['Item,Details'] + [f'Product{i},' + 'x'*180 for i in range(12)]
+        for location, text in read_units('wide.csv', '\n'.join(wide).encode()):
+            self.assertIn('Header: Item | Details', text)
+            self.assertLess(len(text), 1200)
 
     def test_office_and_pdf(self):
         try:

@@ -38,20 +38,47 @@ def read_units(name: str, data: bytes):
         return [('text', data.decode('utf-8-sig'))]
     if ext == '.csv':
         rows = list(csv.reader(io.StringIO(data.decode('utf-8-sig'))))
-        return [(f'rows {i+1}-{min(i+20, len(rows))}', '\n'.join(' | '.join(row) for row in rows[i:i+20])) for i in range(0, len(rows), 20)]
+        if not rows:
+            return [('rows 1-1', '')]
+        header = ' | '.join(rows[0])
+        if len(rows) == 1:
+            return [('row 1', header)]
+        units, batch, size, first = [], [], len(header), None
+        for i in range(1, len(rows)):
+            line = f'Row {i+1}: ' + ' | '.join(rows[i])
+            if batch and (len(batch) >= 20 or size + len(line) > 1050):
+                units.append((f'header row 1, rows {first}-{i}', 'Header: ' + header + '\n' + '\n'.join(batch)))
+                batch, size, first = [], len(header), None
+            if first is None: first = i + 1
+            batch.append(line); size += len(line)
+        if batch:
+            units.append((f'header row 1, rows {first}-{len(rows)}', 'Header: ' + header + '\n' + '\n'.join(batch)))
+        return units
     if ext == '.pdf':
         # Avoid passing arbitrary non-PDF bytes to parsers that log header bytes.
         if b'%PDF-' not in data[:1024]:
             raise ValueError('Invalid PDF header')
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(data))
-        return [(f'page {i+1}', page.extract_text() or '') for i, page in enumerate(reader.pages)]
+        units = []
+        for i in range(len(reader.pages)):
+            try:
+                units.append((f'page {i+1}', reader.pages[i].extract_text() or ''))
+            except Exception:
+                # Preserve other pages without logging document text or parser details.
+                units.append((f'page {i+1} (extraction failed)', ''))
+        return units
     if ext == '.docx':
         from docx import Document
         doc = Document(io.BytesIO(data))
-        text = '\n'.join(p.text for p in doc.paragraphs)
-        text += '\n' + '\n'.join(' | '.join(c.text for c in row.cells) for table in doc.tables for row in table.rows)
-        return [('document', text)]
+        from docx.table import Table
+        parts = []
+        for block in doc.iter_inner_content():
+            if isinstance(block, Table):
+                parts.extend(' | '.join(c.text for c in row.cells) for row in block.rows)
+            else:
+                parts.append(block.text)
+        return [('document', '\n'.join(parts))]
     if ext == '.pptx':
         from pptx import Presentation
         doc = Presentation(io.BytesIO(data))
@@ -162,7 +189,7 @@ def ingest(archive: str, database: str):
                         count += 1
                 status = f'indexed {count} chunks' if count else 'unreadable or no extractable text (OCR may be required)'
                 if empty and count:
-                    status += '; empty locations: ' + ', '.join(empty)
+                    status += '; empty or unreadable locations (OCR may be required): ' + ', '.join(empty)
                 report.append({'file': name, 'status': status})
             except Exception as exc:
                 report.append({'file': name, 'status': f'unreadable ({type(exc).__name__})'})
