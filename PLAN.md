@@ -1,6 +1,11 @@
 # Implementation plan and progress
 
 
+## Reported spreadsheet ranking failures
+1. [x] Investigated the two reported Mighty Mart questions without provider calls. The prepared Pi index contained 917 spreadsheet chunks; lexical retrieval returned eight chunks for each question, all eight spreadsheet chunks for the revenue question and five spreadsheet chunks for the supplier question. The relevant query terms appeared somewhere in the retrieved chunks, but these counts do not establish complete candidate coverage, readable formula caches, correct rows or the cause of the observed failure. The precise archive used and actual response remain unconfirmed.
+2. [ ] The default retrieval and model path cannot guarantee a correct maximum or a multi-condition filter followed by a minimum across a whole workbook. The explicit spreadsheet tool supports only lookup, count and sum, not these rankings or multiple predicates. A reliable solution needs verified workbook structure, all candidates, missing-cache handling, deterministic filtering/ranking and cell citations, plus representative tests and a live Pi check. Do not claim the questions are answered by the current implementation.
+3. [ ] Automatic approval review rejected a proposed inspection because it would transmit private workbook names, headers and first-row contents; the review suggested metadata-only diagnostics, which were performed. No private document contents were printed. Further source-specific diagnosis requires an appropriately authorized way to inspect the relevant workbook and actual demo output.
+
 ## Pi address update
 1. [x] Reconnected to `rpiadmin@10.158.34.6` using strict SSH host-key checking, updated the changeable demo address and compared the Pi guide against its previous committed baseline before synchronizing. No provider calls were made.
 

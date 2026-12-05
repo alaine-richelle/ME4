@@ -142,6 +142,13 @@ For an **optional practice interruption**, separate from the professor's two que
 **Troubleshooting:** no beep: check speaker power, right/left sound tests, stereo support and output volume. No capture: check the actual input and Ubuntu meter, microphone plug and mute. Repeated interruptions: stop the session, reduce background noise or speaker feedback, move the microphone, or use headphones; echo cancellation does not isolate every background speaker. If the echo launcher fails, see SETUP; `./run-voice.sh --database "$DEMO_DB"` is a fallback but may be more prone to echo. No answer: check Internet, key availability, provider quota and model access; do not print the key. Missing citations or insufficient evidence: check the selected index and ingestion report, then ask a narrower question. Verify all citations against the originals. If either source or provider is unavailable, do not present an unsupported answer as fact.
 
 
+
+## Reported ranking-question limitations
+
+The current agent cannot reliably answer “Which category leads Mighty Mart's 30-day revenue?” or choose the shortest payment term among suppliers meeting daily-delivery and rating conditions. These require comparing all relevant rows; retrieval returns only a limited set of chunks, and the explicit spreadsheet commands currently implement lookup, count and sum only. A count-only check on the prepared Pi index returned eight chunks for each question and found the query terms among them, but did not establish that every necessary row was retrieved or that formula values were available. The actual archive used and the agent's exact responses were not confirmed. Do not infer the answers from these counts.
+
+For the demo, use an original workbook in a spreadsheet application: verify the revenue period and compare every category's value; for the supplier question, filter daily delivery, include numeric ratings of at least 4.8, and compare payment terms using consistent units. Check formula values, ties and blanks, and record the worksheet and cells for the result and selection criteria. A blank or uncached formula is not zero. This is a manual workaround, not a verified automated agent capability. Ask a simpler directly supported factual question if the workbook or its criteria cannot be checked.
+
 ## Professor’s two-question check
 
 The professor specified **exactly two questions**: one simple retrieval and one complex question involving multiple documents, reasoning, or modification. Prepare both questions from the actual supplied ZIP and verify the printed citations against the originals. For a safe practice run, the fictional mixed-format fixture supplies:
