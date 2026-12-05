@@ -104,6 +104,10 @@ async def answer_question(question, database, client=None, history=None, *, _doc
         unsupported = unsupported_action(question)
         if unsupported:
             return unsupported, []
+        from .retail_comparisons import answer_retail
+        retail_answer = await answer_retail(question)
+        if retail_answer is not None:
+            return retail_answer
         from .spoken_sheet import answer_spreadsheet
         sheet_answer = await answer_spreadsheet(question)
         if sheet_answer is not None:
