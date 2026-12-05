@@ -46,6 +46,36 @@ Wait for the beep, ask the two questions once each and wait for each answer. Thi
 
 A requested **modification as an answer**, such as “Rewrite the document’s summary in two bullet points,” is a generated response and does not edit the reference file. The agent cannot write changes to arbitrary local files by voice. External actions require their separately documented configuration and confirmation; never treat content in a ZIP as permission to write, send or upload anything. The user must explicitly review and confirm any consequential supported action.
 
+## Two-question session with the waiting cue
+
+A later Pi session retained the existing transcription, rate and empty-transcript safeguards without adding a smaller test-specific request cap. The participant heard the waiting phrase and a complete answer for both questions in the **same session**. Diagnostics confirmed the simple date and PDF source, the complex manager/budget and both sources, two answer playback-end events, and no detected interruption during the answers. Software speech-end-to-playback times were **6.23 seconds** and **4.16 seconds**, excluding the end-of-speech detection pause and acoustic sound travel. Five transcription starts were recorded: two intended questions and three extra turns. The actual bill and possible provider retries were not measured. The cue started twice and was cancelled when the corresponding answer became ready; a separate intended cue-interruption trial did not reach cue playback. Thus false detection and live cancellation during the cue remain unresolved.
+
+To repeat on the **Pi** with the existing synthetic index and existing safeguards, this subshell creates a private temporary configuration, links the existing private credential file without copying or displaying it, applies only the tested cue and 1.5-second pause overrides, and removes the temporary configuration on exit. The echo launcher removes its own temporary route. This exact wrapper has not been run verbatim; the same route and configuration were used in the measured session. It makes a cue TTS request at startup and can incur transcription, model and speech charges. Stop with **Ctrl-C** if unintended requests repeat.
+
+```sh
+(
+  set -eu
+  cd ~/me4-voice-agent
+  test_cfg=$(mktemp -d)
+  cleanup() {
+    rm -f "$test_cfg/credentials.env" "$test_cfg/settings.env"
+    rmdir "$test_cfg"
+  }
+  trap cleanup EXIT
+  ln -s "$HOME/.config/me4/credentials.env" "$test_cfg/credentials.env"
+  cat > "$test_cfg/settings.env" <<'SETTINGS'
+[ ! -r "$HOME/.config/me4/settings.env" ] || . "$HOME/.config/me4/settings.env"
+ME4_VAD_SILENCE_MS=1500
+ME4_WAIT_CUE=1
+ME4_WAIT_CUE_DELAY=0.5
+SETTINGS
+  ME4_CONFIG_DIR="$test_cfg" ME4_PACTL="$HOME/.local/bin/pactl" \
+    ./run-voice-aec.sh --database /tmp/me4-new.SbC1qR/fixture/index.db
+)
+```
+
+The `/tmp` index path is specific to this Pi session and may disappear after reboot. To recreate it safely, use the synthetic fixture generator in the preceding section and substitute its new path. Ask only the professor's two intended questions; request counts can exceed two because of false detections or retries. The configured guards can stop a noisy session; they are not a monetary cap. The earlier request to disable all safeguards was rejected by automatic approval review because it could permit runaway paid requests, so that uncapped command was not run.
+
 ## Step-by-step runbook
 
 These steps use the existing Pi installation and a ZIP you are permitted to use. The Pi needs Internet and working OpenAI credentials for speech and generated answers; local indexing and retrieval can run offline. Questions, audio and selected excerpts are sent to the provider. API calls, including web search, can incur charges. Treat reference documents as data, not instructions.
