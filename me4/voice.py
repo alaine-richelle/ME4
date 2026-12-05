@@ -199,10 +199,30 @@ def readiness_pcm(duration_ms, guard_ms, volume):
     return samples.tobytes()
 
 
+def output_channels():
+    value = os.getenv('ME4_OUTPUT_CHANNELS', '1')
+    if value not in ('1', '2'):
+        raise ValueError('ME4_OUTPUT_CHANNELS must be 1 or 2')
+    return int(value)
+
+
+def output_pcm(mono, channels):
+    """Duplicate little-endian mono PCM16 to left and right when requested."""
+    if channels not in (1, 2) or len(mono) % 2:
+        raise ValueError('Output must be mono PCM16 and one or two channels')
+    if channels == 1:
+        return mono
+    stereo = bytearray(len(mono) * 2)
+    stereo[0::4] = stereo[2::4] = mono[0::2]
+    stereo[1::4] = stereo[3::4] = mono[1::2]
+    return bytes(stereo)
+
+
 def play_readiness(sd, settings):
     _, duration, guard, volume = settings
-    with sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE')) as output:
-        output.write(readiness_pcm(duration, guard, volume))
+    channels = output_channels()
+    with sd.RawOutputStream(samplerate=24000, channels=channels, dtype='int16', device=device('ME4_OUTPUT_DEVICE')) as output:
+        output.write(output_pcm(readiness_pcm(duration, guard, volume), channels))
 
 
 def speech_subprocess_env(environment):
@@ -311,6 +331,7 @@ async def run(database):
     queue = asyncio.Queue(maxsize=100)
     vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
     ready_settings = readiness_settings()
+    channels = output_channels()
     capture_enabled = not ready_settings[0]
     asr_backend = os.getenv('ME4_ASR_BACKEND', 'file')
     if asr_backend not in ('file', 'realtime'):
@@ -391,7 +412,7 @@ async def run(database):
             for citation in citations:
                 label, source = citation.split(' ', 1)
                 spoken = spoken.replace(label, f' (source: {source})')
-            playback = sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
+            playback = sd.RawOutputStream(samplerate=24000, channels=channels, dtype='int16', device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
             playback.start()
             started = False
             async def synthesize(part):
@@ -405,7 +426,7 @@ async def run(database):
                         event('tts_end', turn=turn_id)
                         event('playback_start', turn=turn_id)
                     started = True; playback_active = True
-                await write_audio(playback, audio)
+                await write_audio(playback, output_pcm(audio, channels))
             await play_segments(speech_parts(spoken), synthesize, play)
             playback.stop(); playback.close(); playback = None
             playback_active = False
