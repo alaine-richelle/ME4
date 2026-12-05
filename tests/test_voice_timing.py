@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 
 class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
-    async def exercise(self, delay, speech, expected):
+    async def exercise(self, delay, speech, expected, transcript="Hello.", synthesized=None):
         try:
             import mcp, mcp.client.stdio, sounddevice, webrtcvad
         except ImportError as exc:
@@ -52,8 +52,9 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
                 if name == 'transcribe':
                     with wave.open(io.BytesIO(base64.b64decode(args['wav_base64']))) as wav:
                         captured.append(wav.readframes(wav.getnframes()))
-                    value = 'Hello.'
+                    value = transcript
                 else:
+                    if synthesized is not None: synthesized.append(args['text'])
                     value = base64.b64encode(b'\0\0').decode()
                 return SimpleNamespace(isError=False, content=[SimpleNamespace(text=value)])
         @asynccontextmanager
@@ -95,6 +96,12 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recorded[0].count(b'\x02'), 12)
         self.assertNotIn(b'\x08', recorded[0])
         self.assertTrue(audio_filter.closed)
+
+    async def test_change_request_prompts_for_new_question(self):
+        spoken = []
+        await self.exercise(0.001, [1]*12 + [0]*20, True,
+                            transcript='Let me change that.', synthesized=spoken)
+        self.assertEqual(spoken, ['Go ahead with your new question.'])
 
     async def test_short_speech_below_threshold_is_not_submitted(self):
         self.assertEqual(await self.exercise(0.001, [1]*7 + [0]*20, False), [])

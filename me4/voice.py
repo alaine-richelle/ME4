@@ -44,6 +44,13 @@ def is_stop_command(text):
     return bool(re.fullmatch(r'\s*(?:stop|cancel|quiet)[\s.!?]*', text, re.I))
 
 
+def is_change_request(text):
+    """Recognize only standalone requests to rephrase, never a new question."""
+    return bool(re.fullmatch(
+        r'\s*(?:let me (?:change|rephrase) (?:that|the question)|how about (?:this|another) question)[\s.!?]*',
+        text, re.I))
+
+
 def is_confirmation(text):
     return bool(re.fullmatch(r'\s*(?:(?:please|can you|could you)\s+)?confirm action[\s.!?]*', text, re.I))
 
@@ -500,6 +507,10 @@ async def run(database):
                     return
                 if is_stop_command(question):
                     print('Stopped.', flush=True)
+                    return
+                if is_change_request(question):
+                    print('Agent: Go ahead with your new question.', flush=True)
+                    await speak('Go ahead with your new question.', [], turn_id)
                     return
                 if not allow_confirmation and is_confirmation(question):
                     print('Wait until the agent finishes speaking, then repeat confirm action.', flush=True)

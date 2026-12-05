@@ -86,6 +86,14 @@ class StopCommandTests(unittest.TestCase):
         self.assertTrue(is_stop_command(' cancel '))
         self.assertFalse(is_stop_command('What is the next stop?'))
 
+    def test_change_request_is_standalone_only(self):
+        from me4.voice import is_change_request
+        self.assertTrue(is_change_request('Let me change that.'))
+        self.assertTrue(is_change_request('How about this question?'))
+        self.assertTrue(is_change_request('Let me rephrase the question.'))
+        self.assertFalse(is_change_request('How about this question: who is the manager?'))
+        self.assertFalse(is_change_request('What changed?'))
+
     def test_action_confirmation_is_not_accepted_during_or_immediately_after_playback(self):
         from me4.voice import confirmation_allowed
         self.assertFalse(confirmation_allowed('confirm action', True, 5))
