@@ -5,14 +5,14 @@ The supplied materials are fictional or hypothetical. The six supplied files wer
 
 ## Standalone live demo: copyable runbook
 
-This runbook uses the existing Pi installation and keeps reference files local. On December 5, 2026, SSH at `192.168.1.12` worked, the private credential file and prepared ZIP existed, and the existing default index returned `ok` and six files. The IP can change. The professor's check is **two questions**: one simple retrieval and one complex question. The commands below have not been run as a complete sequence with an unseen class ZIP. Cloud speech and model requests cost money; the Step 5 wrapper limits OpenAI HTTP attempts per session, but is not a monetary cap. Local indexing and the local index check do not need Internet. Audio, questions and selected excerpts are sent to the provider during voice use.
+This runbook uses the existing Pi installation and keeps reference files local. On December 5, 2026, SSH at `10.158.34.6` was verified against the existing host key; in the earlier check, the private credential file and prepared ZIP existed, and the existing default index returned `ok` and six files. The IP can change. The professor's check is **two questions**: one simple retrieval and one complex question. The commands below have not been run as a complete sequence with an unseen class ZIP. Cloud speech and model requests cost money; the Step 5 wrapper limits OpenAI HTTP attempts per session, but is not a monetary cap. Local indexing and the local index check do not need Internet. Audio, questions and selected excerpts are sent to the provider during voice use.
 
 ### 1. Connect from the laptop
 
 Run in **laptop Terminal**:
 
 ```sh
-ssh rpiadmin@192.168.1.12
+ssh rpiadmin@10.158.34.6
 ```
 
 If the address changes, use the Pi's current address. Verify an unexpected SSH host-key warning before accepting any change. All commands below run in the **Pi terminal** unless marked laptop.
@@ -52,8 +52,8 @@ Confirm these are the documents required for your class; they are the previously
 **Option B — transfer a new approved ZIP**, from a separate **laptop terminal**. Replace the local path; do not overwrite an existing ZIP:
 
 ```sh
-ssh rpiadmin@192.168.1.12 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-demo-01.zip' && \
-scp "/absolute/path/to/your-approved.zip" 'rpiadmin@192.168.1.12:~/me4-voice-agent/data/reference/class-demo-01.zip'
+ssh rpiadmin@10.158.34.6 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-demo-01.zip' && \
+scp "/absolute/path/to/your-approved.zip" 'rpiadmin@10.158.34.6:~/me4-voice-agent/data/reference/class-demo-01.zip'
 ```
 
 Back on the **Pi**, choose a fresh database name. The explicit test prevents this command from replacing an existing index:
@@ -226,7 +226,7 @@ On your **laptop**, open Terminal. Replace the address if the Pi's network addre
 
 ```sh
 PI_USER=rpiadmin
-PI_HOST=192.168.1.12
+PI_HOST=10.158.34.6
 ssh "$PI_USER@$PI_HOST"
 ```
 
@@ -264,7 +264,7 @@ On the **laptop** in another terminal, replace the example local path with your 
 
 ```sh
 PI_USER=rpiadmin
-PI_HOST=192.168.1.12
+PI_HOST=10.158.34.6
 ssh "$PI_USER@$PI_HOST" 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-demo-01.zip' && \
 scp "/absolute/path/to/approved-reference.zip" "$PI_USER@$PI_HOST:~/me4-voice-agent/data/reference/class-demo-01.zip"
 ```

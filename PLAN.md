@@ -1,6 +1,9 @@
 # Implementation plan and progress
 
 
+## Pi address update
+1. [x] Reconnected to `rpiadmin@10.158.34.6` using strict SSH host-key checking, updated the changeable demo address and compared the Pi guide against its previous committed baseline before synchronizing. No provider calls were made.
+
 ## Demo request limit
 1. [x] Added a configurable 100-attempt OpenAI HTTP limit to the standalone demo wrapper, retaining the existing transcription safeguards. Uses the existing cross-process counter; file ASR and Speech TTS are selected because Realtime speech is unavailable under the HTTP limit. Each launch gets a fresh counter; this is not a spending cap. Shell syntax passed. The earlier Pi suite covered the existing counter; a fresh Pi retest timed out over SSH, and the laptop HTTP mock test could not run because its environment lacks the OpenAI package (the other three counter tests passed). No paid requests were made.
 
