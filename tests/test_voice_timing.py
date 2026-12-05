@@ -97,6 +97,18 @@ class VoiceTimingTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b'\x08', recorded[0])
         self.assertTrue(audio_filter.closed)
 
+    async def test_slow_answer_plays_cue_then_validated_answer(self):
+        spoken = []
+        async def answer(*args, **kwargs):
+            await asyncio.sleep(0.8)
+            return ('The date is March 18 [E1].', ['[E1] synthetic.pdf, page 1'])
+        with patch.dict(os.environ, {'ME4_WAIT_CUE':'1', 'ME4_WAIT_CUE_DELAY':'0.5'}), \
+             patch('me4.voice.answer_question', side_effect=answer):
+            await self.exercise(0.001, [1]*12 + [0]*20, True,
+                                transcript='When is the review?', synthesized=spoken)
+        self.assertEqual(spoken[0], 'Please wait patiently, my friend.')
+        self.assertIn('synthetic.pdf', spoken[1])
+
     async def test_change_request_prompts_for_new_question(self):
         spoken = []
         await self.exercise(0.001, [1]*12 + [0]*20, True,

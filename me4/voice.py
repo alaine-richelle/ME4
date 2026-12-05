@@ -232,6 +232,39 @@ def play_readiness(sd, settings):
         output.write(output_pcm(readiness_pcm(duration, guard, volume), channels))
 
 
+def waiting_cue_settings():
+    enabled = os.getenv('ME4_WAIT_CUE', '0')
+    if enabled not in ('0', '1'):
+        raise ValueError('ME4_WAIT_CUE must be 0 or 1')
+    try:
+        delay = float(os.getenv('ME4_WAIT_CUE_DELAY', '2'))
+    except ValueError as exc:
+        raise ValueError('ME4_WAIT_CUE_DELAY must be 0.5–10 seconds') from exc
+    if not 0.5 <= delay <= 10:
+        raise ValueError('ME4_WAIT_CUE_DELAY must be 0.5–10 seconds')
+    text = os.getenv('ME4_WAIT_CUE_TEXT', 'Please wait patiently, my friend.').strip()
+    if not text or len(text) > 160 or any(ord(c) < 32 for c in text):
+        raise ValueError('ME4_WAIT_CUE_TEXT must be 1–160 printable characters')
+    return enabled == '1', delay, text
+
+
+async def await_with_waiting_cue(answer, cue, delay):
+    """Cancel and drain the cue before returning or propagating cancellation."""
+    task = asyncio.create_task(answer)
+    async def delayed_cue():
+        await asyncio.sleep(delay)
+        if not task.done():
+            await cue()
+    pending_cue = asyncio.create_task(delayed_cue())
+    try:
+        return await task
+    finally:
+        if not pending_cue.done(): pending_cue.cancel()
+        await asyncio.gather(pending_cue, return_exceptions=True)
+        if not task.done(): task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def speech_subprocess_env(environment):
     """Pass the speech provider key, but not unrelated integration credentials."""
     excluded = ('ME4_HA_', 'ME4_TWILIO_', 'TWILIO_')
@@ -338,6 +371,7 @@ async def run(database):
     queue = asyncio.Queue(maxsize=100)
     vad = webrtcvad.Vad(int(os.getenv('ME4_VAD_MODE', '2')))
     ready_settings = readiness_settings()
+    wait_enabled, wait_delay, wait_text = waiting_cue_settings()
     channels = output_channels()
     capture_enabled = not ready_settings[0]
     asr_backend = os.getenv('ME4_ASR_BACKEND', 'file')
@@ -412,6 +446,26 @@ async def run(database):
             sessions.append(session)
         asr, tts = sessions
 
+        async def prepare_waiting_audio():
+            try:
+                result = await tts.call_tool('synthesize', {'text': wait_text})
+                if result.isError: raise SpeechServiceError('TTS')
+                audio = base64.b64decode(result.content[0].text, validate=True)
+                if not audio or len(audio) % 2 or len(audio) > 720_000: raise ValueError('Invalid cue audio')
+                return audio
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning('Waiting cue preparation failed (%s); continuing without it', type(exc).__name__)
+                return None
+
+        cue_audio = asyncio.create_task(prepare_waiting_audio()) if wait_enabled else None
+        async def stop_cue_preparation():
+            if cue_audio is not None:
+                if not cue_audio.done(): cue_audio.cancel()
+                await asyncio.gather(cue_audio, return_exceptions=True)
+        stack.push_async_callback(stop_cue_preparation)
+
         async def speak(answer, citations, turn_id=None):
             nonlocal playback, playback_active, last_playback_end
             if turn_id is not None: event('tts_start', turn=turn_id)
@@ -446,6 +500,30 @@ async def run(database):
                 playback.abort(); playback.close(); playback = None
                 last_playback_end = time.monotonic()
             playback_active = False
+
+        async def waiting_cue(turn_id):
+            nonlocal playback, playback_active, last_playback_end
+            try:
+                event('waiting_cue_requested', turn=turn_id)
+                audio = await asyncio.shield(cue_audio)
+                if not audio: return
+                playback = sd.RawOutputStream(samplerate=24000, channels=channels, dtype='int16',
+                                              device=device('ME4_OUTPUT_DEVICE'), blocksize=480)
+                playback.start()
+                playback_active = True
+                event('waiting_cue_playback_start', turn=turn_id)
+                await write_audio(playback, output_pcm(audio, channels))
+                playback.stop(); playback.close(); playback = None
+                playback_active = False
+                last_playback_end = time.monotonic()
+                event('waiting_cue_playback_end', turn=turn_id)
+            except asyncio.CancelledError:
+                abort_playback()
+                event('waiting_cue_cancelled', turn=turn_id)
+                raise
+            except Exception as exc:
+                abort_playback()
+                log.warning('Waiting cue failed (%s); continuing answer', type(exc).__name__)
 
         async def announce(message):
             try:
@@ -528,8 +606,12 @@ async def run(database):
                     if task_answer is None:
                         task_answer = external_answer
                 if task_answer is None:
-                    answer, citations = await answer_question(question, database, history=conversation.history(),
+                    request = answer_question(question, database, history=conversation.history(),
                         on_model_event=lambda name: event(name, turn=turn_id))
+                    if wait_enabled:
+                        answer, citations = await await_with_waiting_cue(request, lambda: waiting_cue(turn_id), wait_delay)
+                    else:
+                        answer, citations = await request
                     conversation.add(question)
                 else:
                     answer, citations = task_answer, []
