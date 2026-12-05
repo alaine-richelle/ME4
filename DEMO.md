@@ -5,7 +5,7 @@ The supplied materials are fictional or hypothetical. The six supplied files wer
 
 ## Standalone live demo: copyable runbook
 
-This runbook uses the existing Pi installation and keeps reference files local. On December 5, 2026, SSH at `192.168.1.12` worked, the private credential file and prepared ZIP existed, and the existing default index returned `ok` and six files. The IP can change. The professor's check is **two questions**: one simple retrieval and one complex question. The commands below have not been run as a complete sequence with an unseen class ZIP. Cloud speech and model requests cost money; the standard launcher has safeguards but no monetary cap. Local indexing and the local index check do not need Internet. Audio, questions and selected excerpts are sent to the provider during voice use.
+This runbook uses the existing Pi installation and keeps reference files local. On December 5, 2026, SSH at `192.168.1.12` worked, the private credential file and prepared ZIP existed, and the existing default index returned `ok` and six files. The IP can change. The professor's check is **two questions**: one simple retrieval and one complex question. The commands below have not been run as a complete sequence with an unseen class ZIP. Cloud speech and model requests cost money; the Step 5 wrapper limits OpenAI HTTP attempts per session, but is not a monetary cap. Local indexing and the local index check do not need Internet. Audio, questions and selected excerpts are sent to the provider during voice use.
 
 ### 1. Connect from the laptop
 
@@ -88,19 +88,24 @@ Expect `Integrity: ok`, a positive file count and, for a word in indexed text, p
 
 ### 5. Start the voice agent
 
-On the **Pi**, this creates temporary settings, enables the tested 1.5-second end-of-speech pause, and uses the temporary echo-cancellation route. It defaults to disabling the optional waiting phrase. To try that phrase, change `DEMO_CUE=0` to `DEMO_CUE=1` before running; it may incur one startup speech-synthesis request and can cause false interruptions. The longer pause can add wait time. Existing trusted settings are read, followed by these temporary overrides:
+On the **Pi**, this creates temporary settings, enables the tested 1.5-second end-of-speech pause, and uses the temporary echo-cancellation route. It defaults to disabling the optional waiting phrase. To try that phrase, change `DEMO_CUE=0` to `DEMO_CUE=1` before running; it may incur one startup speech-synthesis request and can cause false interruptions. The longer pause can add wait time. The wrapper limits this session to 100 OpenAI HTTP attempts; change `DEMO_REQUEST_LIMIT` if needed (1–1000). Existing trusted settings are read, followed by these temporary overrides:
 
 ```sh
 cd ~/me4-voice-agent
 export DEMO_CUE=0
+export DEMO_REQUEST_LIMIT=100
 (
   set -eu
   test -r "$DEMO_DB"
   test -r "$HOME/.config/me4/credentials.env"
   umask 077
   cfg=$(mktemp -d)
+  printf 0 > "$cfg/request-count"
   cleanup() {
-    rm -f "$cfg/credentials.env" "$cfg/settings.env"
+    printf "OpenAI attempts reserved: "
+    cat "$cfg/request-count"
+    printf "\n"
+    rm -f "$cfg/request-count" "$cfg/credentials.env" "$cfg/settings.env"
     rmdir "$cfg"
   }
   trap cleanup EXIT
@@ -111,11 +116,17 @@ ME4_VAD_SILENCE_MS=1500
 ME4_OUTPUT_CHANNELS=2
 ME4_WAIT_CUE=$DEMO_CUE
 ME4_WAIT_CUE_DELAY=2
+ME4_PROVIDER_BUDGET_FILE=$cfg/request-count
+ME4_PROVIDER_REQUEST_LIMIT=$DEMO_REQUEST_LIMIT
+ME4_ASR_BACKEND=file
+ME4_TTS_BACKEND=speech
 SETTINGS
   ME4_CONFIG_DIR="$cfg" ME4_PACTL="$HOME/.local/bin/pactl" \
     ./run-voice-aec.sh --database "$DEMO_DB"
 )
 ```
+
+The counter is shared by the speech and model processes and printed when the session exits. It reserves before sending, so actual requests sent may be fewer. The limit is per launch, not a spending cap; it does not count other services. SDK retries and Realtime speech are disabled in this mode. Existing transcription-rate and session safeguards can still stop the session sooner.
 
 Wait for the single readiness beep and `Listening`, then pause about half a second before speaking. If enabled, “Please wait patiently, my friend” may play **after transcription** while a slow answer is being prepared; quick answers can skip it. It is not another readiness signal. The revised waiting-cue timing has automated coverage but no successful live verification, and a previous early-cue experiment repeated the phrase. If it repeats or requests trigger by themselves, press Ctrl-C.
 

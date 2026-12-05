@@ -1,6 +1,9 @@
 # Implementation plan and progress
 
 
+## Demo request limit
+1. [x] Added a configurable 100-attempt OpenAI HTTP limit to the standalone demo wrapper, retaining the existing transcription safeguards. Uses the existing cross-process counter; file ASR and Speech TTS are selected because Realtime speech is unavailable under the HTTP limit. Each launch gets a fresh counter; this is not a spending cap. Shell syntax passed. The earlier Pi suite covered the existing counter; a fresh Pi retest timed out over SSH, and the laptop HTTP mock test could not run because its environment lacks the OpenAI package (the other three counter tests passed). No paid requests were made.
+
 ## Standalone demo handoff
 1. [x] Reconnected to the Pi using its existing host key. The environment, credential file and prepared ZIP are present; the persistent default index passed `quick_check`, contains six indexed files and returned eight local retrieval matches for a sample word. All seven runbook shell blocks passed `sh -n`. No provider request was made and no private content was inspected.
 2. [x] Added a copyable laptop/Pi runbook for choosing or transferring a ZIP, preserving indexes, offline retrieval checks, audio and cue configuration, two cited questions, interruption, cleanup and troubleshooting. The complete wrapper and unseen-class ZIP steps have not been run verbatim.
