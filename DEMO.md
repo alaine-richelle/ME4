@@ -2,6 +2,135 @@
 
 The supplied materials are fictional or hypothetical. The six supplied files were copied into `~/me4-voice-agent/data/demo-evaluation/reference.zip` on the Pi and indexed as `data/index.db` on December 4, 2026, after confirming no default index existed. This is a snapshot: re-ingest if the source files change. Ingestion replaces the selected index, so check the archive and configured `ME4_DATABASE` first. The source folder on the laptop is unchanged. Documents are untrusted data; retrieved excerpts and questions are sent to the configured model provider.
 
+
+## Standalone live demo: copyable runbook
+
+This runbook uses the existing Pi installation and keeps reference files local. On December 5, 2026, SSH at `192.168.1.12` worked, the private credential file and prepared ZIP existed, and the existing default index returned `ok` and six files. The IP can change. The professor's check is **two questions**: one simple retrieval and one complex question. The commands below have not been run as a complete sequence with an unseen class ZIP. Cloud speech and model requests cost money; the standard launcher has safeguards but no monetary cap. Local indexing and the local index check do not need Internet. Audio, questions and selected excerpts are sent to the provider during voice use.
+
+### 1. Connect from the laptop
+
+Run in **laptop Terminal**:
+
+```sh
+ssh rpiadmin@192.168.1.12
+```
+
+If the address changes, use the Pi's current address. Verify an unexpected SSH host-key warning before accepting any change. All commands below run in the **Pi terminal** unless marked laptop.
+
+### 2. Environment, credentials and sound
+
+```sh
+cd ~/me4-voice-agent
+. .venv/bin/activate
+if [ -r "$HOME/.config/me4/credentials.env" ]; then
+  set -a
+  . "$HOME/.config/me4/credentials.env"
+  [ ! -r "$HOME/.config/me4/settings.env" ] || . "$HOME/.config/me4/settings.env"
+  set +a
+  echo 'Private configuration loaded.'
+else
+  echo 'Credential file missing; stop and follow SETUP.md.'
+fi
+me4 devices
+```
+
+Source only trusted shell files; do not display or share their contents. The device list should include a microphone input and speaker output. In Ubuntu **Settings → Sound**, select the physical microphone and speaker, check the input meter rises when speaking, and play left and right test sounds. A `.monitor` input is speaker playback, not the microphone. The supplied setup previously played only the right channel; stereo output was needed. Sound hardware and device numbers can change. The echo launcher uses the current physical system defaults and temporarily selects its virtual devices, so choose the physical devices in Ubuntu before starting it. See SETUP for manual device names and `ME4_OUTPUT_CHANNELS=2`.
+
+### 3. Choose the archive and index
+
+**Option A — use the existing prepared archive and index** (no ingestion):
+
+```sh
+cd ~/me4-voice-agent
+export DEMO_ZIP="$HOME/me4-voice-agent/data/demo-evaluation/reference.zip"
+export DEMO_DB="$HOME/me4-voice-agent/data/index.db"
+test -r "$DEMO_ZIP" && test -r "$DEMO_DB" && echo 'Prepared ZIP and index are present.'
+```
+
+Confirm these are the documents required for your class; they are the previously prepared evaluation files, not necessarily a newly supplied ZIP.
+
+**Option B — transfer a new approved ZIP**, from a separate **laptop terminal**. Replace the local path; do not overwrite an existing ZIP:
+
+```sh
+ssh rpiadmin@192.168.1.12 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-demo-01.zip' && \
+scp "/absolute/path/to/your-approved.zip" 'rpiadmin@192.168.1.12:~/me4-voice-agent/data/reference/class-demo-01.zip'
+```
+
+Back on the **Pi**, choose a fresh database name. The explicit test prevents this command from replacing an existing index:
+
+```sh
+cd ~/me4-voice-agent
+export DEMO_ZIP="$HOME/me4-voice-agent/data/reference/class-demo-01.zip"
+export DEMO_DB="$HOME/me4-voice-agent/data/class-demo-01.db"
+test -r "$DEMO_ZIP" && test ! -e "$DEMO_DB" && \
+  .venv/bin/me4 --database "$DEMO_DB" ingest "$DEMO_ZIP"
+```
+
+If the database already exists, choose another name and rerun; do not remove an index you need. Read the ingestion report for unreadable or unsupported files. Scanned PDFs may need OCR; text in images and uncached spreadsheet formulas may be unavailable. Do not publish the archive or index.
+
+### 4. Check the persistent index locally
+
+On the **Pi**, after either option, replace `curriculum` with a word that occurs in your own documents. This prints counts, not excerpts, and makes no provider request:
+
+```sh
+.venv/bin/python - "$DEMO_DB" <<'PY'
+import sqlite3, sys
+from me4.documents import retrieve
+path = sys.argv[1]
+with sqlite3.connect('file:' + path + '?mode=ro', uri=True) as db:
+    print('Integrity:', db.execute('PRAGMA quick_check').fetchone()[0])
+    print('Indexed files:', db.execute('SELECT count(DISTINCT file) FROM chunks').fetchone()[0])
+print('Local matches:', len(retrieve(path, 'curriculum')))
+PY
+```
+
+Expect `Integrity: ok`, a positive file count and, for a word in indexed text, positive matches. A match does not guarantee that a generated answer or citation is correct. The ZIP and index in `data/` persist across normal restarts.
+
+### 5. Start the voice agent
+
+On the **Pi**, this creates temporary settings, enables the tested 1.5-second end-of-speech pause, and uses the temporary echo-cancellation route. It defaults to disabling the optional waiting phrase. To try that phrase, change `DEMO_CUE=0` to `DEMO_CUE=1` before running; it may incur one startup speech-synthesis request and can cause false interruptions. The longer pause can add wait time. Existing trusted settings are read, followed by these temporary overrides:
+
+```sh
+cd ~/me4-voice-agent
+export DEMO_CUE=0
+(
+  set -eu
+  test -r "$DEMO_DB"
+  test -r "$HOME/.config/me4/credentials.env"
+  umask 077
+  cfg=$(mktemp -d)
+  cleanup() {
+    rm -f "$cfg/credentials.env" "$cfg/settings.env"
+    rmdir "$cfg"
+  }
+  trap cleanup EXIT
+  ln -s "$HOME/.config/me4/credentials.env" "$cfg/credentials.env"
+  cat > "$cfg/settings.env" <<SETTINGS
+[ ! -r "\$HOME/.config/me4/settings.env" ] || . "\$HOME/.config/me4/settings.env"
+ME4_VAD_SILENCE_MS=1500
+ME4_OUTPUT_CHANNELS=2
+ME4_WAIT_CUE=$DEMO_CUE
+ME4_WAIT_CUE_DELAY=2
+SETTINGS
+  ME4_CONFIG_DIR="$cfg" ME4_PACTL="$HOME/.local/bin/pactl" \
+    ./run-voice-aec.sh --database "$DEMO_DB"
+)
+```
+
+Wait for the single readiness beep and `Listening`, then pause about half a second before speaking. If enabled, “Please wait patiently, my friend” may play **after transcription** while a slow answer is being prepared; quick answers can skip it. It is not another readiness signal. The revised waiting-cue timing has automated coverage but no successful live verification, and a previous early-cue experiment repeated the phrase. If it repeats or requests trigger by themselves, press Ctrl-C.
+
+### 6. Ask, interrupt and stop
+
+Choose questions that actually match your ZIP. Examples:
+
+1. Simple: “What is the project review date?” Check the answer and its printed filename and page/location against the original.
+2. Complex: “Who manages the project and what is its budget?” Check both facts and citations; they may come from different files. An instruction to rewrite a summary as an answer does not edit a file.
+
+For an **optional practice interruption**, separate from the professor's two questions, say “stop” while the agent speaks; it should stop, but echo/noise or quiet speech can interfere. Do not repeat a question while the agent is preparing its answer unless you intend to interrupt. Press **Ctrl-C** in the Pi terminal to stop. The launcher attempts to unload its temporary echo route and the wrapper removes its temporary settings; the archive and index remain.
+
+**Troubleshooting:** no beep: check speaker power, right/left sound tests, stereo support and output volume. No capture: check the actual input and Ubuntu meter, microphone plug and mute. Repeated interruptions: stop the session, reduce background noise or speaker feedback, move the microphone, or use headphones; echo cancellation does not isolate every background speaker. If the echo launcher fails, see SETUP; `./run-voice.sh --database "$DEMO_DB"` is a fallback but may be more prone to echo. No answer: check Internet, key availability, provider quota and model access; do not print the key. Missing citations or insufficient evidence: check the selected index and ingestion report, then ask a narrower question. Verify all citations against the originals. If either source or provider is unavailable, do not present an unsupported answer as fact.
+
+
 ## Professor’s two-question check
 
 The professor specified **exactly two questions**: one simple retrieval and one complex question involving multiple documents, reasoning, or modification. Prepare both questions from the actual supplied ZIP and verify the printed citations against the originals. For a safe practice run, the fictional mixed-format fixture supplies:
