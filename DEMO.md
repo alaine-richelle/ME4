@@ -47,7 +47,7 @@ export DEMO_DB="$HOME/me4-voice-agent/data/index.db"
 test -r "$DEMO_ZIP" && test -r "$DEMO_DB" && echo 'Prepared ZIP and index are present.'
 ```
 
-Confirm these are the documents required for your class; they are the previously prepared evaluation files, not necessarily a newly supplied ZIP.
+Confirm these are the documents required for your class; they are the previously prepared evaluation files, not necessarily a newly supplied ZIP. The separate cross-format index was created on the Pi from those six files; the earlier `data/index.db` remains intact. If the new index is missing, recreate a fresh one using Option B or choose the existing index explicitly.
 
 **Option B — transfer a new approved ZIP**, from a separate **laptop terminal**. Replace the local path; do not overwrite an existing ZIP:
 
@@ -93,6 +93,7 @@ On the **Pi**, this creates temporary settings, enables the tested 1.5-second en
 ```sh
 cd ~/me4-voice-agent
 export DEMO_CUE=0
+export DEMO_COMPOUND=0
 export DEMO_REQUEST_LIMIT=100
 export DEMO_WORKBOOK="Mighty_Mart_Inventory.xlsx"
 (
@@ -123,6 +124,7 @@ SETTINGS
 import os, shlex, sys
 settings = {
     'ME4_WAIT_CUE': os.environ['DEMO_CUE'],
+    'ME4_COMPOUND_RETRIEVAL': os.environ['DEMO_COMPOUND'],
     'ME4_SHEET_ARCHIVE': os.environ['DEMO_ZIP'],
     'ME4_SHEET_FILE': os.environ['DEMO_WORKBOOK'],
     'ME4_PROVIDER_BUDGET_FILE': sys.argv[2],
@@ -136,6 +138,8 @@ PYSETTINGS
     ./run-voice-aec.sh --database "$DEMO_DB"
 )
 ```
+
+For an explicit multi-part question, you may try changing `DEMO_COMPOUND=0` to `DEMO_COMPOUND=1` before launching. In one local cross-document source check it found both expected files where baseline found one; earlier held-out checks regressed, so it is not a general accuracy guarantee. Check the citations and switch it off if results are worse.
 
 The counter is shared by the speech and model processes and printed when the session exits. It reserves before sending, so actual requests sent may be fewer. The limit is per launch, not a spending cap; it does not count other services. SDK retries and Realtime speech are disabled in this mode. Existing transcription-rate and session safeguards can still stop the session sooner.
 
@@ -161,6 +165,14 @@ The six substantive files in the laptop's `me4.zip` matched the Pi's prepared ZI
 A separate candidate index, `~/me4-voice-agent/data/me4-row-aware.db`, preserves spreadsheet headers and row ranges and marks unavailable formula results. The original `data/index.db` was not replaced. In small local checks, both indexes returned the expected file for six questions and target text for three, without establishing answer correctness. The candidate had 4,725 chunks and one local lookup took 0.620 seconds versus 0.184 seconds on the original; these are individual measurements, not a performance guarantee. With either index, lexical retrieval selects at most eight chunks and may miss relevant evidence; it cannot by itself guarantee full-table rankings or arbitrary multi-document reasoning. The two narrowly configured workbook comparisons use all relevant rows instead.
 
 To try the candidate index on the Pi, use the existing prepared ZIP option in Step 3, then set `export DEMO_DB="$HOME/me4-voice-agent/data/me4-row-aware.db"` before Steps 4 and 5. The complete spoken demo with this candidate has not been tested. To create another index from a changed archive, follow Step 3's new-index procedure; do not overwrite an existing index unintentionally.
+
+## Cross-format extraction update
+
+The separate `data/me4-cross-format.db` was built on the Pi from the prepared six-file archive and passed SQLite integrity checking. Word paragraphs and tables retain document order; CSV chunks include headers and row ranges; spreadsheet chunks include headers, row locations and markers for uncached formulas. PDF extraction preserves successfully read pages if another page fails and reports textless or unreadable pages. These improvements take effect when an archive is ingested into a new index; they do not rewrite existing indexes.
+
+Plain PDF extraction does not establish correct table structure, OCR scanned pages, or understand images and diagrams. Word nested tables, revisions and layout may also be incomplete. Extremely long rows or unusual spreadsheet headers may not remain intact in one chunk. Inspect the ingestion report and original source. The documentation for [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html) explains scanned-page and layout limitations; [python-docx](https://python-docx.readthedocs.io/en/latest/api/document.html) documents ordered paragraph/table iteration. No OCR engine is installed by this change.
+
+In five local source-hit checks on the actual archive, both baseline and the optional clause-aware mode found all expected sources in four cases. For one question requiring two files, baseline found one and clause-aware mode found both. This is not a model-answer or spoken accuracy test. The new voice sequence remains untested by a participant.
 
 ## Mighty Mart workbook comparisons
 

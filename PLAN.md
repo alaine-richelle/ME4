@@ -1,6 +1,12 @@
 # Implementation plan and progress
 
 
+## Cross-format ingestion continuation
+1. [x] PDF extraction now preserves other pages when one page errors and reports empty or unreadable locations; synthetic tests checked page order, page citations, a mixed image/text PDF, page exception and malformed files. PDF table structure, images and OCR remain limitations.
+2. [x] Word paragraphs and tables now retain document order; CSV chunks repeat headers with row-range citations. Focused format, mixed-file, spreadsheet and ZIP safety tests passed. Full Pi suite: 155 run, 154 passed, one skipped. Retrieved document content remains untrusted.
+3. [x] Built separate `data/me4-cross-format.db` on the Pi: all six real archive files indexed, quick_check ok, 4,725 chunks. Five local source-hit checks returned all expected files in four cases for both modes; in one cross-document question the baseline returned one of two expected files and optional clause-aware retrieval returned both. These are source hits, not answer accuracy. The mode stays opt-in because earlier held-out samples regressed. Existing indexes remain intact; no private document uploads or provider calls were made.
+4. [x] Updated the demo runbook and setup with the separate index, opt-in retrieval, source attribution and honest OCR/table/citation limits. The exact new voice sequence has not been tested with a person.
+
 ## ME4 ZIP and retrieval audit
 1. [x] Compared the laptop ME4.zip with the prepared Pi archive: six substantive members matched by SHA-256 after normalizing their archive paths; the original also has macOS metadata. All six are in the existing Pi index. All PDF pages and Office units produced some text, which does not establish image or diagram extraction.
 2. [x] Audited spreadsheet formula caches locally: numerous formula cells lack cached results in both workbooks, so cached-value extraction omits them. Some answer types require calculation across complete tables and cannot be guaranteed by top-eight text retrieval.
