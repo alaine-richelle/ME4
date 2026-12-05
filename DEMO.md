@@ -88,12 +88,13 @@ Expect `Integrity: ok`, a positive file count and, for a word in indexed text, p
 
 ### 5. Start the voice agent
 
-On the **Pi**, this creates temporary settings, enables the tested 1.5-second end-of-speech pause, and uses the temporary echo-cancellation route. It defaults to disabling the optional waiting phrase. To try that phrase, change `DEMO_CUE=0` to `DEMO_CUE=1` before running; it may incur one startup speech-synthesis request and can cause false interruptions. The longer pause can add wait time. The wrapper limits this session to 100 OpenAI HTTP attempts; change `DEMO_REQUEST_LIMIT` if needed (1–1000). Existing trusted settings are read, followed by these temporary overrides:
+On the **Pi**, this creates temporary settings, enables the tested 1.5-second end-of-speech pause, and uses the temporary echo-cancellation route. It defaults to disabling the optional waiting phrase. To try that phrase, change `DEMO_CUE=0` to `DEMO_CUE=1` before running; it may incur one startup speech-synthesis request and can cause false interruptions. The longer pause can add wait time. The wrapper limits this session to 100 OpenAI HTTP attempts; change `DEMO_REQUEST_LIMIT` if needed (1–1000). For these specific workbook questions, `DEMO_WORKBOOK` must match the workbook member inside your selected ZIP exactly; change it for another archive. Existing trusted settings are read, followed by these temporary overrides:
 
 ```sh
 cd ~/me4-voice-agent
 export DEMO_CUE=0
 export DEMO_REQUEST_LIMIT=100
+export DEMO_WORKBOOK="Mighty_Mart_Inventory.xlsx"
 (
   set -eu
   test -r "$DEMO_DB"
@@ -110,17 +111,27 @@ export DEMO_REQUEST_LIMIT=100
   }
   trap cleanup EXIT
   ln -s "$HOME/.config/me4/credentials.env" "$cfg/credentials.env"
-  cat > "$cfg/settings.env" <<SETTINGS
-[ ! -r "\$HOME/.config/me4/settings.env" ] || . "\$HOME/.config/me4/settings.env"
+  cat > "$cfg/settings.env" <<'SETTINGS'
+[ ! -r "$HOME/.config/me4/settings.env" ] || . "$HOME/.config/me4/settings.env"
 ME4_VAD_SILENCE_MS=1500
 ME4_OUTPUT_CHANNELS=2
-ME4_WAIT_CUE=$DEMO_CUE
 ME4_WAIT_CUE_DELAY=2
-ME4_PROVIDER_BUDGET_FILE=$cfg/request-count
-ME4_PROVIDER_REQUEST_LIMIT=$DEMO_REQUEST_LIMIT
 ME4_ASR_BACKEND=file
 ME4_TTS_BACKEND=speech
 SETTINGS
+  .venv/bin/python - "$cfg/settings.env" "$cfg/request-count" <<'PYSETTINGS'
+import os, shlex, sys
+settings = {
+    'ME4_WAIT_CUE': os.environ['DEMO_CUE'],
+    'ME4_SHEET_ARCHIVE': os.environ['DEMO_ZIP'],
+    'ME4_SHEET_FILE': os.environ['DEMO_WORKBOOK'],
+    'ME4_PROVIDER_BUDGET_FILE': sys.argv[2],
+    'ME4_PROVIDER_REQUEST_LIMIT': os.environ['DEMO_REQUEST_LIMIT'],
+}
+with open(sys.argv[1], 'a', encoding='utf-8') as config:
+    for name, value in settings.items():
+        config.write(f'{name}={shlex.quote(value)}\n')
+PYSETTINGS
   ME4_CONFIG_DIR="$cfg" ME4_PACTL="$HOME/.local/bin/pactl" \
     ./run-voice-aec.sh --database "$DEMO_DB"
 )
@@ -143,11 +154,11 @@ For an **optional practice interruption**, separate from the professor's two que
 
 
 
-## Reported ranking-question limitations
+## Mighty Mart workbook comparisons
 
-The current agent cannot reliably answer “Which category leads Mighty Mart's 30-day revenue?” or choose the shortest payment term among suppliers meeting daily-delivery and rating conditions. These require comparing all relevant rows; retrieval returns only a limited set of chunks, and the explicit spreadsheet commands currently implement lookup, count and sum only. A count-only check on the prepared Pi index returned eight chunks for each question and found the query terms among them, but did not establish that every necessary row was retrieved or that formula values were available. The actual archive used and the agent's exact responses were not confirmed. Do not infer the answers from these counts.
+The Pi now supports two narrowly phrased comparisons against an explicitly selected workbook, without a model request for the calculation. The supplier comparison returns all ties for the shortest payment term. The category comparison labels its result **estimated** 30-day revenue: it multiplies listed unit price by units sold over 30 days. Actual realized revenue may differ if prices or discounts changed. The result cites the full compared cell ranges and the supplier result cites the winning cells. The Pi text path returned results for the prepared workbook; spoken end-to-end testing has not been repeated after this change.
 
-For the demo, use an original workbook in a spreadsheet application: verify the revenue period and compare every category's value; for the supplier question, filter daily delivery, include numeric ratings of at least 4.8, and compare payment terms using consistent units. Check formula values, ties and blanks, and record the worksheet and cells for the result and selection criteria. A blank or uncached formula is not zero. This is a manual workaround, not a verified automated agent capability. Ask a simpler directly supported factual question if the workbook or its criteria cannot be checked.
+The comparison only handles the specified question shapes and exact required worksheet/column names, with `ME4_SHEET_ARCHIVE` and `ME4_SHEET_FILE` configured. It does not automatically infer other thresholds or spreadsheet layouts. Missing or uncached required values fail closed. The earlier model response for the supplier question returned HTTP 200 but was rejected by citation validation; the prior revenue turn produced no visible answer and its cause was not established.
 
 ## Professor’s two-question check
 
