@@ -67,11 +67,49 @@ def read_units(name: str, data: bytes):
         return units
     if ext == '.xlsx':
         from openpyxl import load_workbook
+        from openpyxl.utils import get_column_letter
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        formulas = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
         try:
-            return [(f'sheet {sheet.title}', '\n'.join(' | '.join(str(v) if v is not None else '' for v in row) for row in sheet.iter_rows(values_only=True))) for sheet in book]
+            units = []
+            for sheet in book:
+                if (sheet.max_row or 0) > 10000 or (sheet.max_column or 0) > 256:
+                    raise ValueError('Spreadsheet dimensions exceed indexing limits')
+                values = sheet.iter_rows()
+                expressions = formulas[sheet.title].iter_rows()
+                try:
+                    header, _ = next(values), next(expressions)
+                except StopIteration:
+                    units.append((f'sheet {sheet.title}', ''))
+                    continue
+                header_text = 'Columns: ' + ' | '.join(
+                    f'{get_column_letter(i+1)}: {cell.value}' for i, cell in enumerate(header)
+                    if cell.value is not None)
+                batch, length, first = [], len(header_text), None
+                def add_batch():
+                    if batch:
+                        units.append((f'sheet {sheet.title}, rows {first}-{last}', header_text + '\n' + '\n'.join(batch)))
+                for row_number, (vr, fr) in enumerate(zip(values, expressions), 2):
+                    cells = []
+                    for i, (value, formula) in enumerate(zip(vr, fr)):
+                        if formula.data_type == 'f' and value.value is None:
+                            cells.append(f'{get_column_letter(i+1)}{row_number}: [formula result unavailable]')
+                        elif value.value is not None:
+                            cells.append(f'{get_column_letter(i+1)}{row_number}: {value.value}')
+                    if not cells:
+                        continue
+                    row_text = ' | '.join(cells)
+                    if batch and length + len(row_text) > 1050:
+                        add_batch(); batch, length, first = [], len(header_text), None
+                    if first is None: first = row_number
+                    last = row_number
+                    batch.append(row_text); length += len(row_text)
+                add_batch()
+                if not batch and not any(location.startswith(f'sheet {sheet.title}, rows ') for location, _ in units):
+                    units.append((f'sheet {sheet.title}', header_text))
+            return units
         finally:
-            book.close()
+            book.close(); formulas.close()
     raise ValueError('unsupported format')
 
 

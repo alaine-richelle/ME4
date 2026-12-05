@@ -12,6 +12,15 @@ class SheetTests(unittest.TestCase):
         with zipfile.ZipFile(self.path,'w') as z: z.writestr('book.xlsx',b.getvalue())
     def query(self, operation, column, **kw):
         return query_sheet(str(self.path),'book.xlsx','Stock',operation,column,**kw)
+    def test_index_keeps_headers_rows_and_missing_formula_marker(self):
+        from me4.documents import read_units
+        with zipfile.ZipFile(self.path) as z: units = read_units('book.xlsx', z.read('book.xlsx'))
+        text = '\n'.join(value for _, value in units)
+        self.assertIn('A: Item', text)
+        self.assertIn('A2: Milk', text)
+        self.assertIn('C2: [formula result unavailable]', text)
+        self.assertTrue(any('rows 2-' in location for location, _ in units))
+
     def test_lookup_and_sum_with_cell_locations(self):
         result=self.query('lookup','Price',match_column='Item',match_value='milk')
         self.assertEqual([x['cell'] for x in result['matches']],['B2','B4'])

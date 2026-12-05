@@ -46,7 +46,7 @@ class FormatTests(unittest.TestCase):
             table = slide.shapes.add_table(1, 2, 0, 0, 1000000, 1000000).table
             table.cell(0, 0).text = 'Saturn'; table.cell(0, 1).text = 'Orbit'
             b = io.BytesIO(); p.save(b); ppt = b.getvalue()
-            w = Workbook(); w.active['A1'] = 'Mercury budget 50'; b = io.BytesIO(); w.save(b); xls = b.getvalue()
+            w = Workbook(); w.active['A1'] = 'Topic'; w.active['A2'] = 'Mercury budget 50'; b = io.BytesIO(); w.save(b); xls = b.getvalue()
             b = io.BytesIO(); c = canvas.Canvas(b); c.drawString(80,700,'Mercury destination Mars'); c.save(); pdf = b.getvalue()
             archive = Path(root)/'sample.zip'; db = str(Path(root)/'db')
             with zipfile.ZipFile(archive,'w') as z:
@@ -54,5 +54,5 @@ class FormatTests(unittest.TestCase):
             report = ingest(str(archive),db)
             self.assertTrue(all('indexed' in item['status'] for item in report))
             self.assertEqual({x['file'] for x in retrieve(db,'Mercury')},{'a.docx','b.pptx','c.xlsx','d.pdf'})
-            self.assertEqual({x['location'] for x in retrieve(db,'Mercury')},{'document','slide 1','sheet Sheet','page 1'})
+            self.assertEqual({x['location'] for x in retrieve(db,'Mercury')},{'document','slide 1','sheet Sheet, rows 2-2','page 1'})
             self.assertEqual(retrieve(db, 'Saturn')[0]['file'], 'b.pptx')
