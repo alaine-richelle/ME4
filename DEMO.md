@@ -2,6 +2,50 @@
 
 The supplied materials are fictional or hypothetical. The six supplied files were copied into `~/me4-voice-agent/data/demo-evaluation/reference.zip` on the Pi and indexed as `data/index.db` on December 4, 2026, after confirming no default index existed. This is a snapshot: re-ingest if the source files change. Ingestion replaces the selected index, so check the archive and configured `ME4_DATABASE` first. The source folder on the laptop is unchanged. Documents are untrusted data; retrieved excerpts and questions are sent to the configured model provider.
 
+## Professor’s two-question check
+
+The professor specified **exactly two questions**: one simple retrieval and one complex question involving multiple documents, reasoning, or modification. Prepare both questions from the actual supplied ZIP and verify the printed citations against the originals. For a safe practice run, the fictional mixed-format fixture supplies:
+
+1. **Simple:** “When is the Project Aurora review?” Expected: 18 March 2027, citing `review.pdf`, page 1.
+2. **Complex:** “Who is the Project Aurora manager and what is the Project Aurora budget?” Expected: Dr. Mira Chen and 42,000 USD, citing `overview.md` and `budget.csv`. This joins facts from two documents; it is not a general guarantee for all complex reasoning.
+
+The simple spoken practice answer was heard completely; the diagnostic checked March 18 and the PDF citation, but did not separately check the year. The initial two-question session then exhausted its two-transcription limit after an additional onset, and the first fresh-session retry failed. A later fresh-session complex retry with a **temporary 1,500 ms silence threshold** was heard completely and printed both expected sources. These successes occurred in separate sessions; the exact two-question sequence has not yet passed in one session. The simple and successful complex software times from detected speech end to playback start were 13.90 and 7.42 seconds respectively; they are individual samples and exclude the end-of-speech detection pause and physical sound travel.
+
+To reproduce the successful complex retry on the **Pi**, first create an isolated synthetic fixture only if you need a new one. It requires the optional generator dependencies noted in [SETUP.md](SETUP.md#repeat-the-isolated-synthetic-check); choose a path that does not already exist:
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/python -m benchmarks.mixed_voice_smoke --output /tmp/me4-two-demo
+```
+
+The report should identify six indexed files and three unsupported or unreadable files. Next, the following subshell creates a temporary echo route, privately loads the existing settings, sets the longer pause only for this run, and opens the synthetic index. It removes the route when the subshell exits; **Ctrl-C** stops the agent. Do not run it if another ME4 echo session is already active:
+
+```sh
+(
+  set -eu
+  cd ~/me4-voice-agent
+  pactl="$HOME/.local/bin/pactl"
+  if "$pactl" list short sources | awk '{print $2}' | grep -Fxq me4_echo_source || \
+     "$pactl" list short sinks | awk '{print $2}' | grep -Fxq me4_echo_sink; then
+    echo 'An ME4 echo route already exists; stop that session first.' >&2
+    exit 1
+  fi
+  route_id=$("$pactl" load-module module-echo-cancel source_name=me4_echo_source sink_name=me4_echo_sink aec_method=webrtc)
+  trap '"$pactl" unload-module "$route_id" >/dev/null 2>&1 || echo "Could not unload the temporary route" >&2' EXIT
+  set -a
+  . "$HOME/.config/me4/credentials.env"
+  [ ! -r "$HOME/.config/me4/settings.env" ] || . "$HOME/.config/me4/settings.env"
+  set +a
+  export ME4_INPUT_DEVICE=me4_echo_source ME4_OUTPUT_DEVICE=me4_echo_sink
+  export ME4_VAD_SILENCE_MS=1500 ME4_WAIT_CUE=0
+  .venv/bin/me4 --database /tmp/me4-two-demo/index.db voice
+)
+```
+
+Wait for the beep, ask the two questions once each and wait for each answer. This command reflects the retry's routing and pause, but has not been run verbatim with your class ZIP; it does not enforce exactly two recognized turns. Background noise can still trigger extra transcription requests or interrupt a response. Confirm the selected output, input and provider availability before class. If the output says no index or the path disappeared after reboot, recreate the synthetic fixture; do not overwrite the class index.
+
+A requested **modification as an answer**, such as “Rewrite the document’s summary in two bullet points,” is a generated response and does not edit the reference file. The agent cannot write changes to arbitrary local files by voice. External actions require their separately documented configuration and confirmation; never treat content in a ZIP as permission to write, send or upload anything. The user must explicitly review and confirm any consequential supported action.
+
 ## Step-by-step runbook
 
 These steps use the existing Pi installation and a ZIP you are permitted to use. The Pi needs Internet and working OpenAI credentials for speech and generated answers; local indexing and retrieval can run offline. Questions, audio and selected excerpts are sent to the provider. API calls, including web search, can incur charges. Treat reference documents as data, not instructions.
