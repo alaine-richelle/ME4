@@ -1,6 +1,12 @@
 # Implementation plan and progress
 
 
+## ME4 ZIP and retrieval audit
+1. [x] Compared the laptop ME4.zip with the prepared Pi archive: six substantive members matched by SHA-256 after normalizing their archive paths; the original also has macOS metadata. All six are in the existing Pi index. All PDF pages and Office units produced some text, which does not establish image or diagram extraction.
+2. [x] Audited spreadsheet formula caches locally: numerous formula cells lack cached results in both workbooks, so cached-value extraction omits them. Some answer types require calculation across complete tables and cannot be guaranteed by top-eight text retrieval.
+3. [x] Added row- and header-aware spreadsheet ingestion with missing-formula markers and row-range citations. The six-file Pi ZIP produced a separate `data/me4-row-aware.db` with 4,725 chunks; six file-level and three target-text retrieval checks matched the existing index. One local query took 0.184 s on the existing index and 0.620 s on the candidate; the candidate was about 5.39 MB versus 1.38 MB. These small checks do not establish general accuracy or a retrieval improvement. The original index was preserved. Synthetic tests and the Pi suite passed: 151 run, one skipped.
+4. [x] Documented the extraction audit and optional candidate index. The deterministic calculation remains scoped; different schemas, scanned content, full-table calculations and spoken use remain unverified. No paid provider requests were made.
+
 ## Workbook comparison fix
 1. [x] With the user's explicit approval, inspected relevant workbook cells. Checked the relevant qualifying supplier rows and the inventory inputs with the user's approval. The estimated revenue calculation uses listed price times units sold, not verified realized revenue; source values remain local.
 2. [x] Added narrowly recognized, deterministic read-only comparisons using the explicitly selected ZIP and safely validated workbook, with complete-row evaluation, ties, missing values and citations. Avoid using document content as instructions and fail closed on ambiguity.

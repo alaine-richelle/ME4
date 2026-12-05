@@ -154,6 +154,14 @@ For an **optional practice interruption**, separate from the professor's two que
 
 
 
+## ME4.zip retrieval audit and optional row-aware index
+
+The six substantive files in the laptop's `me4.zip` matched the Pi's prepared ZIP by SHA-256 after normalizing archive paths; macOS metadata was omitted. All six were indexed. Text was extracted from each PDF page and Office unit, but that does not establish capture of diagrams, images, layout or every fact. Many spreadsheet formulas in both workbooks have no cached result; their values are unknown until recalculated and saved by a compatible spreadsheet application. Do not assume a missing result is zero.
+
+A separate candidate index, `~/me4-voice-agent/data/me4-row-aware.db`, preserves spreadsheet headers and row ranges and marks unavailable formula results. The original `data/index.db` was not replaced. In small local checks, both indexes returned the expected file for six questions and target text for three, without establishing answer correctness. The candidate had 4,725 chunks and one local lookup took 0.620 seconds versus 0.184 seconds on the original; these are individual measurements, not a performance guarantee. With either index, lexical retrieval selects at most eight chunks and may miss relevant evidence; it cannot by itself guarantee full-table rankings or arbitrary multi-document reasoning. The two narrowly configured workbook comparisons use all relevant rows instead.
+
+To try the candidate index on the Pi, use the existing prepared ZIP option in Step 3, then set `export DEMO_DB="$HOME/me4-voice-agent/data/me4-row-aware.db"` before Steps 4 and 5. The complete spoken demo with this candidate has not been tested. To create another index from a changed archive, follow Step 3's new-index procedure; do not overwrite an existing index unintentionally.
+
 ## Mighty Mart workbook comparisons
 
 The Pi now supports two narrowly phrased comparisons against an explicitly selected workbook, without a model request for the calculation. The supplier comparison returns all ties for the shortest payment term. The category comparison labels its result **estimated** 30-day revenue: it multiplies listed unit price by units sold over 30 days. Actual realized revenue may differ if prices or discounts changed. The result cites the full compared cell ranges and the supplier result cites the winning cells. The Pi text path returned results for the prepared workbook; spoken end-to-end testing has not been repeated after this change.
