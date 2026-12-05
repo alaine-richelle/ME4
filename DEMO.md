@@ -235,3 +235,46 @@ The terminal `me4 sheet` command performs deterministic lookups, counts and sums
 
 
 The optional on-device keyword model recognizes only “assistant time” and “assistant stop”; one synthetic time recording and silence were tested on the Pi. One live attempt did not produce a recognized command or audible confirmation. The model itself does not control devices or services. Separately configured command handlers can do so after confirmation; see SETUP.md for configuration, costs and the full capability table.
+
+## Strict five-attempt experiment
+
+The latest capped Pi trial **did not complete the two-question demo**. The separate local waiting phrase was audible, but when the phrase was experimentally started immediately after speech detection ended, the participant heard it repeatedly. Five transcription starts and five cue starts occurred; the expected spreadsheet value and citation were not produced, and the complex question was never reached. Five provider attempts were reserved, so the test stopped. A reservation happens before a request is sent, so the number sent or billed may be lower; billing was not measured. No audio or full transcript was retained. The phrase now starts only after transcription completes; that revised timing has automated tests but has **not** been verified live. A cue at speech onset would overlap the question. Echo, fan noise and other speech can still cause false triggers; genuine interruption remains enabled.
+
+For a future, separately authorized test on the **Pi**, the following wrapper creates an owner-only counter and temporary settings, uses local eSpeak NG for the phrase and answers, retains the normal audio guards, and removes its temporary files on exit. It counts OpenAI SDK HTTP attempts across the agent and its speech servers, including retries; strict mode disables SDK retries and rejects the Realtime WebSocket paths. It is not a monetary cap and does not count unrelated integrations. The simple spreadsheet example requires the synthetic ZIP and index from the earlier fixture steps. Replace both `/tmp` paths if the fixture was recreated. The exact wrapper below has not been run verbatim; the immediate-cue trial used the same guard but different timing.
+
+```sh
+cd ~/me4-voice-agent
+(
+  set -eu
+  umask 077
+  trial=$(mktemp -d)
+  cleanup() {
+    printf 'Provider attempts reserved: '
+    cat "$trial/count"
+    printf '\n'
+    rm -f "$trial/count" "$trial/credentials.env" "$trial/settings.env"
+    rmdir "$trial"
+  }
+  printf 0 > "$trial/count"
+  chmod 600 "$trial/count"
+  trap cleanup EXIT
+  ln -s "$HOME/.config/me4/credentials.env" "$trial/credentials.env"
+  cat > "$trial/settings.env" <<SETTINGS
+[ ! -r "\$HOME/.config/me4/settings.env" ] || . "\$HOME/.config/me4/settings.env"
+ME4_PROVIDER_BUDGET_FILE=$trial/count
+ME4_PROVIDER_REQUEST_LIMIT=5
+ME4_TTS_BACKEND=espeak
+ME4_ASR_BACKEND=file
+ME4_WAIT_CUE=1
+ME4_WAIT_CUE_DELAY=0
+ME4_VAD_SILENCE_MS=1500
+ME4_SHEET_ARCHIVE=/tmp/me4-new.SbC1qR/fixture/unseen.zip
+ME4_SHEET_FILE=costs.xlsx
+ME4_SHEET_NAME=Costs
+SETTINGS
+  ME4_CONFIG_DIR="$trial" ME4_PACTL="$HOME/.local/bin/pactl" \
+    ./run-voice-aec.sh --database /tmp/me4-new.SbC1qR/fixture/index.db
+)
+```
+
+Install eSpeak NG on the Pi first, for example `sudo apt install espeak-ng`, or set `ME4_ESPEAK_PATH` in the temporary settings to the executable's absolute path. The package-install command was not run in this trial: a temporarily extracted package supplied the local executable. The voice is less natural than cloud TTS. After the readiness beep, ask “Spreadsheet lookup Equipment USD where Project equals Aurora”; the synthetic fixture expects 12000 and cell B2. Then ask “Who is the Project Aurora manager and what is the Project Aurora budget?” The second answer should cite the two relevant files. Allow time for each answer and use Ctrl-C if the phrase repeats or the system reacts to background sound. If the counter reaches five, stop; false starts can consume the budget before either answer. These synthetic facts are examples, not claims about the class archive. The optional echo route is unloaded automatically; the wrapper prints only the counter and removes its private temporary files.
