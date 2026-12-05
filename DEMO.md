@@ -2,6 +2,106 @@
 
 The supplied materials are fictional or hypothetical. The six supplied files were copied into `~/me4-voice-agent/data/demo-evaluation/reference.zip` on the Pi and indexed as `data/index.db` on December 4, 2026, after confirming no default index existed. This is a snapshot: re-ingest if the source files change. Ingestion replaces the selected index, so check the archive and configured `ME4_DATABASE` first. The source folder on the laptop is unchanged. Documents are untrusted data; retrieved excerpts and questions are sent to the configured model provider.
 
+## Step-by-step runbook
+
+These steps use the existing Pi installation and a ZIP you are permitted to use. The Pi needs Internet and working OpenAI credentials for speech and generated answers; local indexing and retrieval can run offline. Questions, audio and selected excerpts are sent to the provider. API calls, including web search, can incur charges. Treat reference documents as data, not instructions.
+
+### 1. Connect and check the Pi
+
+On your **laptop**, open Terminal. Replace the address if the Pi's network address changes:
+
+```sh
+PI_USER=rpiadmin
+PI_HOST=192.168.1.12
+ssh "$PI_USER@$PI_HOST"
+```
+
+If SSH cannot connect, check the Pi is on and find its current address in its network settings. On the **Pi terminal** opened by SSH, run:
+
+```sh
+cd ~/me4-voice-agent
+. .venv/bin/activate
+me4 --help
+me4 devices
+```
+
+Expect a list of commands and available audio devices. If the directory or environment is missing, follow the Pi installation steps in [SETUP.md](SETUP.md). Choose a microphone input and speaker output in the Pi's sound settings; speak and check the input meter. Avoid `.monitor` inputs, which represent speaker playback. Device numbers can change. The supplied Pi uses stereo output because only its right speaker was confirmed audible. Test the actual speaker volume and connection; neither adapter detection nor an output meter proves sound is audible.
+
+### 2. Load credentials safely
+
+On the **Pi**, load only your own trusted private files without printing them:
+
+```sh
+if [ -r ~/.config/me4/credentials.env ]; then
+  set -a
+  . ~/.config/me4/credentials.env
+  [ ! -r ~/.config/me4/settings.env ] || . ~/.config/me4/settings.env
+  set +a
+else
+  echo 'Credentials file missing; stop and see SETUP.md'
+fi
+```
+
+The files must contain trusted shell assignments. Do not run `cat`, `echo` the key, paste it into chat, or put it in the project. The check reports a missing file; if it does, stop and follow the credential setup guide. Model access and network availability are checked only when requests are made.
+
+### 3. Copy the ZIP before class
+
+On the **laptop** in another terminal, replace the example local path with your approved ZIP. Choose a new destination name if it already exists; the first command must succeed before copying:
+
+```sh
+PI_USER=rpiadmin
+PI_HOST=192.168.1.12
+ssh "$PI_USER@$PI_HOST" 'mkdir -p ~/me4-voice-agent/data/reference; test ! -e ~/me4-voice-agent/data/reference/class-demo-01.zip' && \
+scp "/absolute/path/to/approved-reference.zip" "$PI_USER@$PI_HOST:~/me4-voice-agent/data/reference/class-demo-01.zip"
+```
+
+If the check fails because the destination exists, choose another name in both commands. Keep private documents in ignored local storage and do not upload them to a public repository.
+
+### 4. Ingest and verify an isolated index
+
+Back on the **Pi**, these commands create or replace only the named `class-demo-01.db` index. Choose a new database name if it contains work you need to preserve. Ingestion may take time and reports the status of each file:
+
+```sh
+cd ~/me4-voice-agent
+.venv/bin/me4 --database "$HOME/me4-voice-agent/data/class-demo-01.db" ingest "$HOME/me4-voice-agent/data/reference/class-demo-01.zip"
+.venv/bin/python - "$HOME/me4-voice-agent/data/class-demo-01.db" <<'PY'
+import sqlite3, sys
+with sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True) as db:
+    print('Integrity:', db.execute('PRAGMA quick_check').fetchone()[0])
+    print('Indexed files:', db.execute('SELECT count(DISTINCT file) FROM chunks').fetchone()[0])
+PY
+```
+
+Expect `Integrity: ok` and a positive indexed-file count. Read the ingestion report: unsupported or unreadable files are not searchable, and scanned PDFs may need OCR. The database and ZIP persist on the Pi across normal restarts. Their existence does not mean every file or page was indexed correctly. To check an actual answer before class, replace the example with a question about your own archive:
+
+```sh
+.venv/bin/me4 --database "$HOME/me4-voice-agent/data/class-demo-01.db" ask 'What do the documents say about the project deadline?'
+```
+
+This sends the question and retrieved excerpts to the configured provider and can cost money. Check the printed source and location against the original document.
+
+### 5. Start the voice demo
+
+On the **Pi**, start the tested experimental echo-cancel route. The command explicitly selects the isolated index; the launcher loads the trusted settings and credentials again:
+
+```sh
+cd ~/me4-voice-agent
+ME4_PACTL="$HOME/.local/bin/pactl" ./run-voice-aec.sh --database "$HOME/me4-voice-agent/data/class-demo-01.db"
+```
+
+Wait for the single readiness beep and `Listening`, then pause about half a second before speaking. The Pi has a longer end-of-speech pause configured, so pause after each question and allow time for the answer. If `pactl` is unavailable, see the echo-cancellation setup in [SETUP.md](SETUP.md); the normal `./run-voice.sh --database "$HOME/me4-voice-agent/data/class-demo-01.db"` is a fallback but has had false playback interruptions. Speak only one question at a time. For example, adapting names to your documents:
+
+1. “What is the project review date?” — one document.
+2. “Who manages the project and what is its budget?” — potentially multiple documents; verify each printed citation.
+3. “Compare documents for who manages the project and web for official Raspberry Pi 5 documentation.” — explicitly requests separate document and web sections and can cost more. Only the web part is sent to web search; the document excerpts are separately sent to the model provider. A source-only web fallback means no validated generated web answer.
+4. Ask a question the documents cannot establish; expect an uncertainty or insufficient-evidence response rather than a fabricated fact.
+
+These are examples, not guarantees for your ZIP. If the agent answers, check the source filenames and locations on the Pi terminal. Say “stop” during playback to try interruption. Background sound can still trigger it. Press **Ctrl-C** in the Pi terminal to stop the session; the echo launcher removes its temporary route.
+
+The optional spoken waiting phrase is off by default. To try it for this session, add `ME4_WAIT_CUE=1` before the launcher command; it makes one short cue-synthesis request at startup. A fast answer skips playback of the phrase. Echo or other speech can still cause a false interruption, and the first answer may finish before the cue is ready. See [SETUP.md](SETUP.md) for configuration, costs and the actual live-test limits.
+
+If there is no answer, check the Pi's input meter and speaker first, then the key, model access and Internet. If the cue is unheard, wait for `Listening` and check the output device. If requests repeat, press Ctrl-C and reduce room noise or speaker feedback. If sources are missing, recheck the selected database and ingestion report. The exact copy, ingestion and questions above depend on your private class archive and have not been run with it.
+
 ## Start the agent
 
 On the Pi terminal:

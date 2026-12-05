@@ -94,6 +94,19 @@ In trusted settings, `ME4_READY_BEEP=0` disables the cue. `ME4_READY_BEEP_MS` ac
 
 **If speech repeatedly interrupts processing:** In a six-second quiet-room Pi check with a fan present, VAD mode 2 marked 196 of 200 frames as speech; the USB adapter had automatic gain enabled. Temporarily lowering capture gain reduced signal level but still produced speech-like runs, and a spoken document attempt still failed. This does not prove the fan is the only cause or that changing gain fixes the problem. Check microphone placement and system input levels, try a quieter location or a different microphone, and compare normal speech with silence. Keep a way to interrupt playback; aggressive detection settings can miss real speech. The opt-in `ME4_BENCHMARK_FILE` records timing events and, for speech end and interruption, counts of 30 ms voiced/captured frames. It does not store audio or transcripts, but timing patterns can still reveal activity, so keep the file private and delete it when finished.
 
+### Optional spoken waiting phrase
+
+Set `ME4_WAIT_CUE=1` to try a spoken “Please wait patiently, my friend.” while a document/model answer is being gathered. It is **off by default** while interruption reliability is being evaluated. The agent starts one cue-synthesis request at session initialization and keeps the resulting audio only in memory; this can incur a TTS charge even if no cue is ultimately played. It does not wait for cue preparation before the readiness beep. On each eligible slow turn, the cue begins after `ME4_WAIT_CUE_DELAY` seconds (default 2; allowed 0.5–10) if the answer is still pending and the cue is ready. `ME4_WAIT_CUE_TEXT` changes the phrase (1–160 printable characters). A fast answer skips the cue. If the answer arrives while the cue is playing, or the turn is cancelled, the agent cancels and drains the cue before continuing; cue errors do not replace the answer. The response itself remains fully checked for citation labels before speech.
+
+For the tested Pi echo route, try the cue for one session using:
+
+```sh
+cd ~/me4-voice-agent
+ME4_WAIT_CUE=1 ME4_PACTL="$HOME/.local/bin/pactl" ./run-voice-aec.sh
+```
+
+Add `--database /path/to/index.db` after the launcher when using a non-default index. A value for `ME4_WAIT_CUE` in the trusted settings file overrides the shell variable. Turn it off with `ME4_WAIT_CUE=0` (and remove or change any conflicting setting). The microphone stays open; there is no speaker identity check. Echo or other speech can still trigger a false interruption, including during the cue. One fan-on document/web trial through the echo route was reported to have a complete waiting phrase and answer, with no detected interruption; it returned web sources only and the time-limited session lacked a playback-end event. A later interruption trial did not reach the cue because processing was interrupted first. Fast/slow, failure and cancellation behavior passed simulated tests, but reliable live interruption during cue playback and freedom from stale acoustic output are **not established**.
+
 A standalone “let me change that,” “let me rephrase the question,” or “how about this question?” prompts you to ask a new question after it is recognized. A phrase containing the actual question is not treated as this standalone command. “Stop” cancels the current answer when recognized. The detector still reacts before transcription: short speech or noise may interrupt playback, and a 360 ms voiced onset can cancel a request in progress. The assistant cannot reliably tell background speakers from you. If you repeat a question while an answer is being prepared, it can cancel the first request; wait for the response, or intentionally speak to interrupt. This behavior and the standalone phrase parser have automated tests, not a successful live confirmation for every phrase.
 
 ### Check network delay on the Pi
