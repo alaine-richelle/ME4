@@ -94,6 +94,20 @@ In trusted settings, `ME4_READY_BEEP=0` disables the cue. `ME4_READY_BEEP_MS` ac
 
 **If speech repeatedly interrupts processing:** In a six-second quiet-room Pi check with a fan present, VAD mode 2 marked 196 of 200 frames as speech; the USB adapter had automatic gain enabled. Temporarily lowering capture gain reduced signal level but still produced speech-like runs, and a spoken document attempt still failed. This does not prove the fan is the only cause or that changing gain fixes the problem. Check microphone placement and system input levels, try a quieter location or a different microphone, and compare normal speech with silence. Keep a way to interrupt playback; aggressive detection settings can miss real speech. The opt-in `ME4_BENCHMARK_FILE` records timing events and, for speech end and interruption, counts of 30 ms voiced/captured frames. It does not store audio or transcripts, but timing patterns can still reveal activity, so keep the file private and delete it when finished.
 
+A standalone “let me change that,” “let me rephrase the question,” or “how about this question?” prompts you to ask a new question after it is recognized. A phrase containing the actual question is not treated as this standalone command. “Stop” cancels the current answer when recognized. The detector still reacts before transcription: short speech or noise may interrupt playback, and a 360 ms voiced onset can cancel a request in progress. The assistant cannot reliably tell background speakers from you. If you repeat a question while an answer is being prepared, it can cancel the first request; wait for the response, or intentionally speak to interrupt. This behavior and the standalone phrase parser have automated tests, not a successful live confirmation for every phrase.
+
+### Check network delay on the Pi
+
+Use `ip route` to find the address after `default via`, then replace `192.168.1.1` below with that gateway address. The gateway ping tests the local connection. The HTTPS command requests no private data and uses no API key; HTTP 401 is expected because it is unauthenticated.
+
+```sh
+ip route
+ping -c 5 -W 2 192.168.1.1
+curl -sS -o /dev/null -w 'connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} status=%{http_code}\n' --connect-timeout 5 --max-time 12 https://api.openai.com/v1/models
+```
+
+High or varying gateway latency suggests a local network problem; move the Pi nearer the access point or use Ethernet where practical, then repeat. Connection timing does not measure transcription, model or synthesis processing, and a handful of samples cannot establish long-term reliability. In one Pi run, five gateway replies averaged 473 ms; three HTTPS checks ranged from 0.79 to 1.85 s. Later gateway replies averaged 510 ms in five samples, even after the participant reported a connection improvement. A separate short chat request and short TTS request took 5.97 s and 6.44 s respectively, including network and provider processing. No physical mouth-to-ear measurement was made.
+
 ### Optional local noise suppression (experimental)
 
 The normal physical USB route currently has no PipeWire filter. File ASR sends the completed audio to the provider; this code does not request a special voice-isolation setting. The optional Realtime ASR session also does not set `noise_reduction`; its provider default is not verified. [OpenAI documents optional Realtime noise reduction](https://developers.openai.com/api/reference/resources/realtime/client-events), but it runs at the provider and cannot prevent this application's earlier local VAD from firing. Acoustic echo cancellation uses a reference from the speaker; the optional PipeWire route described below is separate. Neither distinguishes the intended user from another person reliably.
