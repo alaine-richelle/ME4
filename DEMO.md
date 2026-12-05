@@ -21,6 +21,10 @@ The reproducible isolated mixed-format check in [SETUP.md](SETUP.md#repeat-the-i
 
 A later fan-off check returned the synthetic review date with a PDF citation, and the participant heard one complete answer. A multi-document trial printed the expected facts and source filenames but the participant reported choppy speech. One further review-date answer was also choppy; its single software sample took 7.34 seconds from detected speech end to playback start. These results do not establish reliable speech or conversational latency. Playback interruptions were recorded, but their cause is not established.
 
+After the Pi network improved, one fan-off spoken synthetic review-date question produced the correct date and PDF citation, and the participant reported hearing the complete answer. The software measured 8.14 seconds from detected speech end to playback start in that one trial; physical latency was not measured. A following multi-document trial on the normal route was interrupted and the participant heard an incomplete answer. A later fan-off test using the temporary echo-cancel route returned both expected facts and citations and was heard completely, with no detected interruption; fan-on trials through echo cancellation, alone and with Speex, did not produce an answer. These are individual observations, not reliability guarantees.
+
+With the fan on, one test using the optional echo route, a 1,200 ms pause and 600 ms pre-roll produced the correct cited synthetic review date and was heard completely; one later answer stopped when the participant said “stop.” A repeated fan-on multi-document answer was also heard completely with the expected two citations; other fan-on tests failed, so do not assume this setup is reliable in every room. On the supplied Pi, the tested experimental command is `ME4_PACTL="$HOME/.local/bin/pactl" ./run-voice-aec.sh`; see SETUP for limits.
+
 ## Questions tested against these files
 
 The table reports **one text-mode, provider-backed Pi run**, not repeated spoken trials. Correctness was checked manually against extractable source content. Citations refer to the fictional files, not real organizations or people.

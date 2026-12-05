@@ -298,6 +298,17 @@ pactl list short sinks
 ./run-voice-aec.sh
 ```
 
+After stereo output and a better network, one fan-off Pi trial through this route produced a complete audible two-document answer with the expected citations and no detected interruption. Two fan-on trials at the default pause failed. With echo cancellation, a 1,200 ms end-of-speech pause and 600 ms pre-roll, one fan-on question produced a complete cited answer, one later fan-on trial stopped when the participant said “stop,” and a repeated fan-on multi-document trial was heard completely with both citations. In a separate change-phrase and clock trial the participant heard both replies, although one playback interruption was logged. These are single trials, not a guarantee against fan noise, other speakers or false interruption. The longer pause adds 600 ms to the default end-of-speech wait. A combined document/web test showed the cited document fact and separate web source-only fallback; although the participant reported hearing separate findings, the time-limited session had no playback-end event. The temporary route is not enabled by default.
+
+On the supplied Pi, a user-local `pactl` utility was placed at `~/.local/bin/pactl` and the tested pause and pre-roll were added to the trusted settings file. To use this experimental route there, run:
+
+```sh
+cd ~/me4-voice-agent
+ME4_PACTL="$HOME/.local/bin/pactl" ./run-voice-aec.sh
+```
+
+The normal `./run-voice.sh` does not use this route. If the user-local utility is absent, install the distribution's `pulseaudio-utils` package or provide a compatible `ME4_PACTL` path. The user-local binary is outside the repository and is not automatically updated by Git.
+
 The launcher creates `me4_echo_source` and `me4_echo_sink`, routes both sides of this agent through them, and unloads the module when it exits. It uses the current system default physical microphone and speaker. Select other physical devices by exporting exact names from the lists before launching, for example `export ME4_AEC_SOURCE_MASTER='your-source-name'` and `export ME4_AEC_SINK_MASTER='your-sink-name'`. Avoid choosing a `.monitor` source as the microphone. It does not change system defaults. If the virtual names already exist, stop the other ME4 session; after an abnormal exit inspect `pactl list short modules` and unload only the identified stale ME4 echo module with `pactl unload-module MODULE_ID`. If the module cannot load, confirm PipeWire's echo-cancel and WebRTC AEC components are installed, or use `./run-voice.sh` with headphones. See [PipeWire's echo-cancel documentation](https://docs.pipewire.org/page_module_echo_cancel.html).
 
 Optional `ME4_ADDRESS_PHRASE='assistant'` in the trusted settings file requires the transcribed question to begin with “assistant”, for example “Assistant, what time is it?” A bare “stop”, “cancel”, or “quiet” remains accepted. This filter occurs **after paid transcription**, can mishear or reject intended questions, and does not stop background speech from cancelling playback before transcription. It does not identify speakers. Higher voice-detection thresholds can also miss short acknowledgments; tune them on the actual hardware and stop the session if it repeatedly triggers. Do not use this feature as a privacy or access-control mechanism.
